@@ -1542,6 +1542,30 @@ echo "== stdout limit: default, flag, env, config, precedence (hermetic) =="
 node "$(dirname "$ROUTE")/tests/stdout-limit.mjs" > /dev/null
 check "stdout limit default, flag/env/config, precedence and invalid values" 0 "$?"
 
+echo "== owner identity (hermetic) =="
+node "$(dirname "$ROUTE")/tests/owner.mjs"
+check "owner precedence, validation, lifecycle and prompt boundary" 0 "$?"
+
+echo "== JSON listing (hermetic) =="
+node "$(dirname "$ROUTE")/tests/list-json.mjs"
+check "JSON contract, legacy nulls and table/JSON filters" 0 "$?"
+
+echo "== cancellation and liveness (hermetic) =="
+node "$(dirname "$ROUTE")/tests/cancel.mjs"
+check "run PIDs, liveness, cancellation, PID guard and cleanup" 0 "$?"
+
+echo "== step lines (hermetic) =="
+node "$(dirname "$ROUTE")/tests/steps.mjs"
+check "step flag/env/config, refusals, outcomes and recording failures" 0 "$?"
+
+echo "== usage capture (hermetic) =="
+node "$(dirname "$ROUTE")/tests/usage.mjs"
+check "usage extractor, per-turn totals, null turns and fresh reset" 0 "$?"
+
+echo "== archive and restore (hermetic) =="
+node "$(dirname "$ROUTE")/tests/archive.mjs"
+check "archive eligibility, collisions, restore and destination-first failure safety" 0 "$?"
+
 rm -rf "$FAKE_DIR" "$WORK"
 
 echo

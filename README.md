@@ -23,6 +23,117 @@ and in `cli-relay doctor`'s output to do that itself, without you hand-holding i
 CLI's own flags. Nothing about this requires an agent, though — every command works exactly the
 same typed directly into a terminal by hand.
 
+## Thread ownership
+
+`--owner <id>` (also `--owner=<id>`) is a valued dispatch flag before
+`fresh|resume`, like `--model`. Identity is resolved once: the flag wins, then
+`CLI_RELAY_OWNER`, then `CLAUDE_CODE_SESSION_ID`. IDs are non-empty, at most 200
+Unicode characters, and contain no control characters. Invalid flags exit 2;
+invalid environment values are silently skipped.
+
+Fresh records `owner: { kind, id, cwd, set_iso }` and replaces the previous owner.
+Fresh and resume record `last_driver: { kind, id, cwd, at_iso }`. With no identity,
+fresh clears owner and both modes clear last_driver. Resume preserves the original
+owner. These fields live only in the session map, never in the governance ledger.
+
+## Machine-readable thread listing
+
+`cli-relay list --json [--owner <id|me>] [--status <status>] [--archived]`
+prints just `{ "contract": 1, "threads": [...] }`. Each thread has these keys,
+with `null` for unknown values:
+
+```
+thread, backend, status, confirmed, native_session_id, turn_count, created_iso,
+last_run_iso, run_started_iso, last_exit_code, last_signal, last_timed_out,
+consecutive_resume_failures, last_model, last_effort, cwd, owner, last_driver,
+run, last_usage, usage_total, archived
+```
+
+Within contract 1 keys are only ever added. `cwd` is `binding.cwd`; `archived` is
+false for live records and true for archived records. Owner filtering matches either
+`owner.id` or `last_driver.id`. `me` uses the invocation's environment identity chain
+and matches nothing without an identity. Status matches exactly. Filters also apply
+to the plain table; plain `list` retains its existing output. JSON lists session
+records; approval-only threads remain in the unfiltered plain table.
+
+## Run liveness and cancellation
+
+After spawn the map records `run: { pid, wrapper_pid, started_iso }`; it is removed
+when the run ends, including errors, timeout, cancellation and interrupts.
+`list --json` returns `run: null` unless running; a recorded run adds `alive`, a
+signal-0 probe of the wrapper at read time.
+
+`cli-relay cancel <thread> [--force]` signals a live wrapper with SIGTERM and waits
+up to 10 seconds for its bookkeeping. An orphaned backend is stopped with the
+existing process-tree cleanup and the record is marked ready with
+`last_cancelled_by_wrapper: false` and `last_signal: "SIGTERM"`. A non-running
+thread exits 0. Before signalling, `ps -o command= -p <pid>` must identify the
+wrapper as cli-relay; for an orphan, `ps -o lstart=` must match the recorded spawn
+within two seconds (ps timestamps have second precision). Uncertain PIDs are
+refused with exit 1 unless `--force` is explicit. Invalid or absent PIDs cannot be
+cancelled safely, even with force; pre-upgrade running records may need `reset`.
+
+## Step progress (opt in)
+
+`--steps` before `fresh|resume`, `CLI_RELAY_STEPS=1`, or `"steps": true` in
+config.json enables progress on stderr. It is off by default; stdout stays the
+same. The lines are:
+
+```
+STEPS dispatch,backend,record
+STEP dispatch start
+STEP dispatch done <model> <effort>
+STEP backend start
+STEP backend done
+STEP record done
+```
+
+Unknown model/effort prints `null`. Refusals emit `STEP dispatch fail <reason>`.
+Backend failures emit `STEP backend fail exit <n>`, `STEP backend fail timeout`, or
+`STEP backend fail cancelled`. Recording errors emit `STEP record fail <short reason>`.
+A dry run emits only the dispatch steps because it spawns no run and records no outcome.
+
+## Usage capture
+
+Adapters may return `{ id, answer, usage }`. `usage` is null or an object of numeric
+`input_tokens`, `output_tokens`, `cached_input_tokens`, `total_tokens`, `cost_usd`.
+The JSON-result helper accepts an optional third argument, `extractUsage(value)`;
+unknown fields and non-finite or non-number values are discarded. No totals are
+inferred from token components. Each recorded turn stores `last_usage` and adds
+its numeric fields to `usage_total`; null usage clears last_usage and leaves the
+total unchanged. Fresh resets the total. Usage is stored even on failed turns
+when the adapter provides it. Both fields are available through `list --json`.
+
+The built-in codex, claude-code, agy and command-code adapters currently leave
+usage null: the repository's existing fixtures and their installed `--help`
+output do not confirm usage output field names. Custom adapters can supply verified
+usage; no backend fields are guessed.
+
+## Archive and restore
+
+`cli-relay archive [--older-than <days>] [--apply]` defaults to 30 days. Without
+`--apply` it prints eligible threads, backends, last activity and a count, changing
+nothing. Days may be any finite non-negative number, including fractional days.
+A record must be non-running, have a usable `created_iso` older than the cutoff,
+and have its newest usable creation, last-run or run-start date older than that
+cutoff. Missing or invalid creation dates are never eligible. There is no automatic
+archiving. Doctor adds an eligible count only when it is positive.
+
+With `--apply`, a map lock protects the entire move. Whole records, including pins,
+are written atomically to `~/.cli-relay/archive.json` (version 1, mode 0600) before
+removal from the live map. An interruption between writes leaves a duplicate,
+never a lost record. Governance and loop files are untouched. When an archived
+name already exists, its older record moves to `<thread>@<its archived_iso>`;
+if that alias also exists, an additional `@1`, `@2`, etc. preserves every copy.
+
+`cli-relay unarchive <thread>` restores the exact stored name, drops `archived_iso`,
+and refuses to overwrite a live name. Restore also writes its destination first.
+An archived name cannot resume until restored; its error names the unarchive
+command. Fresh on that name creates a new live record and leaves the archive alone.
+`list --archived` includes both live and archived records (and labels archived rows
+in the plain table); owner and status filters apply to both. If an interrupted move
+leaves duplicates, both are visible. Resolve a live-name conflict before restoring.
+
 ## Installation
 
 Requires Node.js 18.17 or newer.
@@ -855,14 +966,6 @@ repo-mutation, wrong-path, and non-APPROVED-verdict rejection).
   `gemini-3.8-flash-medium`. No detection for this beyond the call itself failing loud (which
   it does correctly) — if agy calls start failing with "invalid model selection," check
   `agy models` for a renamed/retired model before assuming cli-relay itself is broken.
-- **A narrow SIGINT window can still stick a thread at `status: "running"` (found 2026-09-01,
-  not introduced by anything recent — pre-existing since the original signal-handling work).**
-  Between critical section 1 saving `status: "running"` and `runChild` actually setting
-  `activeChildPgid`, a SIGINT lands in the signal handler's "nothing spawned yet" branch and
-  exits immediately with no unwind. The lock itself is already released by that point (CS1
-  finished), so the thread doesn't self-heal via lock staleness — it stays stuck until
-  `LOCK_STALE_MS` (~21 min) passes on the *next* invocation against that thread. Narrow
-  window, real gap; not closed here.
 - **Windows process-tree cleanup: implemented, live validation pending.** Timeout
   and Ctrl-C use one shell-free `taskkill /T /F /PID <pid>` call on Windows, with a
   positive PID and visible errors. POSIX retains its SIGTERM/grace/SIGKILL sequence;

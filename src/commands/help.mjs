@@ -4,13 +4,16 @@ import { printBackendConfigWarnings, resolveDispatchSettings } from '../core/dis
 
 export const USAGE_LINES = Object.freeze([
   'cli-relay [--dry-run|--print-command] [--tier <1-4|name>] [--model <name>] ' +
-    '[--effort <level>] [--max-stdout-mb <n>] [--mode <name>] [--confirm] <backend> <thread> <fresh|resume> <prompt...>',
-  'cli-relay list',
+    '[--effort <level>] [--max-stdout-mb <n>] [--owner <id>] [--steps] [--mode <name>] [--confirm] <backend> <thread> <fresh|resume> <prompt...>',
+  'cli-relay list [--json] [--owner <id|me>] [--status <status>] [--archived]',
   'cli-relay doctor',
   'cli-relay models [backend] [--json]',
   "cli-relay pick '<task>'",
   'cli-relay audit verify',
   'cli-relay reset <thread>',
+  'cli-relay cancel <thread> [--force]',
+  'cli-relay archive [--older-than <days>] [--apply]',
+  'cli-relay unarchive <thread>',
   'cli-relay pin <thread> "<fact>"',
   'cli-relay unpin <thread> <index>',
   'cli-relay pins <thread>',
@@ -21,6 +24,8 @@ export const USAGE_LINES = Object.freeze([
 ]);
 
 const FLAG_LINES = Object.freeze([
+  ['--owner <id>', 'driver identity: flag, CLI_RELAY_OWNER, then CLAUDE_CODE_SESSION_ID'],
+  ['--steps', 'progress lines on stderr (also CLI_RELAY_STEPS=1 or config steps: true)'],
   ['--model <name>', 'model for this call, passed to the backend verbatim'],
   ['--effort <level>', 'reasoning effort for this call (lowercase letters, e.g. low, high)'],
   ['--max-stdout-mb <n>', 'stdout buffer limit for this call, 1-256 MiB (default 64)'],
@@ -85,6 +90,7 @@ export function helpText(adapters) {
   lines.push('', `stdout limit per call (calls above it are refused, never parsed truncated):`);
   for (const [name] of rows) lines.push(`  ${pad(name, 14)}${describeMaxStdout(name)}`);
   lines.push(`  raise with --max-stdout-mb, ${MAX_STDOUT_ENV}, or maxStdoutMb in config.json`);
+  lines.push('', 'Session token/cost usage (when verified by an adapter): cli-relay list --json');
   lines.push('', EFFORT_GUIDE);
   lines.push('', 'Live models and effort levels per backend: cli-relay models [backend] [--json]');
   return lines.join('\n');

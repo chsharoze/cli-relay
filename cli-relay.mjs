@@ -32,6 +32,8 @@
 
 import { spawn } from 'node:child_process';
 import { cmdAuditVerify } from './src/commands/audit.mjs';
+import { cmdCancel } from './src/commands/cancel.mjs';
+import { cmdArchive, cmdUnarchive } from './src/commands/archive.mjs';
 import { cmdDoctor } from './src/commands/doctor.mjs';
 import { cmdHelp, USAGE_LINES } from './src/commands/help.mjs';
 import { cmdList } from './src/commands/list.mjs';
@@ -49,6 +51,7 @@ import {
   RESUME_WARNING_THRESHOLD,
   SPAWN_KILL_GRACE_MS,
   SPAWN_TIMEOUT_MS,
+  STEPS_ENABLED,
 } from './src/config.mjs';
 import {
   prepareDispatch,
@@ -57,6 +60,7 @@ import {
 } from './src/core/dispatch-settings.mjs';
 import { activeDiscoveryCount, terminateDiscoveryChildren } from './src/core/discovery.mjs';
 import { isEffortLevel } from './src/core/effort.mjs';
+import { recordDriver, resolveDriver } from './src/core/driver.mjs';
 import { collectOutput } from './src/core/output-collector.mjs';
 import { resolveMaxStdout, STDOUT_LIMIT_HOW_TO_RAISE } from './src/core/stdout-limit.mjs';
 import { scrubEnv } from './src/core/env.mjs';
@@ -66,6 +70,9 @@ import { loadMap, resumeBindingMismatch, saveMap } from './src/core/map-store.mj
 import { buildPinnedBlock } from './src/core/pins.mjs';
 import { isProcessGroupAlive, killProcessTree } from './src/core/process-tree.mjs';
 import { withThreadSuggestions } from './src/core/thread-lookup.mjs';
+import { createSteps } from './src/core/steps.mjs';
+import { recordUsage } from './src/core/usage.mjs';
+import { loadArchive } from './src/core/archive-store.mjs';
 import { appendLedgerEntry } from './src/governance/ledger.mjs';
 
 let activeChildPgid = null;
@@ -73,12 +80,14 @@ let terminateActiveChild = null;
 let childHasFinished = false;
 let userInterrupted = false;
 let interruptSignal = null;
+let activeRun = null;
+let steps = null;
 
 function interruptExitCode() {
   return 128 + (interruptSignal === 'SIGTERM' ? 15 : 2);
 }
 
-function runChild(argv, env, maxStdoutBytes) {
+function runChild(argv, env, maxStdoutBytes, onSpawn) {
   return new Promise((resolve) => {
     const child = spawn(argv[0], argv.slice(1), {
       env,
@@ -104,6 +113,13 @@ function runChild(argv, env, maxStdoutBytes) {
     let windowsKillPending = false;
     let completion = null;
     let finished = false;
+    let registration = Promise.resolve();
+    if (onSpawn) child.once('spawn', () => {
+      registration = Promise.resolve().then(() => onSpawn(child.pid)).catch((error) => {
+        if (terminateActiveChild) terminateActiveChild();
+        return error;
+      });
+    });
     const finish = () => {
       if (!completion || finished) return;
       // Backend close may precede taskkill's callback. Keep its result/error
@@ -120,14 +136,15 @@ function runChild(argv, env, maxStdoutBytes) {
       activeChildPgid = null;
       terminateActiveChild = null;
       childHasFinished = true;
-      resolve({
+      registration.then((recordError) => resolve({
         ...completion,
         out: out.text(),
         err: completion.error ? `${err.text()}\nspawn error: ${completion.error.message}` : err.text(),
         outputOverflow: out.overflowed(),
         timedOut,
         cancelled: cancelled || userInterrupted,
-      });
+        recordError,
+      }));
     };
     terminateActiveChild = () => {
       cancelled = true;
@@ -169,6 +186,14 @@ function runChild(argv, env, maxStdoutBytes) {
 }
 
 async function runHousekeeping(cliArgs) {
+  if (cliArgs[0] === 'archive' || cliArgs[0] === 'unarchive') {
+    await (cliArgs[0] === 'archive' ? cmdArchive : cmdUnarchive)(cliArgs.slice(1));
+    return true;
+  }
+  if (cliArgs[0] === 'cancel') {
+    await cmdCancel(cliArgs.slice(1));
+    return true;
+  }
   if (cliArgs[0] === 'audit') {
     if (cliArgs.length !== 2 || cliArgs[1] !== 'verify') {
       console.error('usage: cli-relay audit verify');
@@ -180,7 +205,7 @@ async function runHousekeeping(cliArgs) {
     return true;
   }
   if (cliArgs[0] === 'list') {
-    cmdList();
+    cmdList(cliArgs.slice(1));
     return true;
   }
   if (cliArgs[0] === 'reset') {
@@ -242,6 +267,9 @@ function parseDispatchFlags(cliArgs) {
   let effortSeen = false;
   let maxStdoutValue;
   let maxStdoutSeen = false;
+  let ownerValue;
+  let ownerSeen = false;
+  let stepsFlag = false;
   const routingArgs = [];
 
   for (let index = 0; index < cliArgs.length; index += 1) {
@@ -257,6 +285,19 @@ function parseDispatchFlags(cliArgs) {
     }
     if (argument === '--confirm') {
       confirm = true;
+      continue;
+    }
+    if (argument === '--steps') {
+      stepsFlag = true;
+      continue;
+    }
+    if (argument === '--owner' || argument.startsWith('--owner=')) {
+      if (ownerSeen) throw new RelayError('INVALID_OWNER', '--owner may be provided only once', { exitCode: 2 });
+      ownerSeen = true;
+      ownerValue = argument === '--owner' ? cliArgs[++index] : argument.slice('--owner='.length);
+      if (ownerValue === undefined || (argument === '--owner' && ownerValue.startsWith('--'))) {
+        throw new RelayError('INVALID_OWNER', '--owner requires an id', { exitCode: 2 });
+      }
       continue;
     }
     if (argument === '--tier' || argument.startsWith('--tier=')) {
@@ -390,7 +431,7 @@ function parseDispatchFlags(cliArgs) {
     routingArgs.push(argument);
   }
   return {
-    dryRun, confirm, tierValue, modelValue, modeValue, effortValue, maxStdoutValue, routingArgs,
+    dryRun, confirm, tierValue, modelValue, modeValue, effortValue, maxStdoutValue, ownerValue, stepsFlag, routingArgs,
   };
 }
 
@@ -409,6 +450,9 @@ function sessionForInvocation(map, backend, thread, mode, adapter) {
     );
   }
   if (mode === 'resume') {
+    if (!existing && Object.hasOwn(loadArchive().sessions, thread)) {
+      throw new RelayError('THREAD_ARCHIVED', `thread "${thread}" is archived; run cli-relay unarchive ${thread}`);
+    }
     if (!adapter.resume) {
       throw new RelayError(
         'RESUME_UNSUPPORTED',
@@ -506,8 +550,11 @@ async function main() {
   }
 
   const {
-    dryRun, confirm, tierValue, modelValue, modeValue, effortValue, maxStdoutValue, routingArgs,
+    dryRun, confirm, tierValue, modelValue, modeValue, effortValue, maxStdoutValue, ownerValue, stepsFlag, routingArgs,
   } = parseDispatchFlags(cliArgs);
+  steps = createSteps(stepsFlag || process.env.CLI_RELAY_STEPS === '1' || STEPS_ENABLED);
+  steps.start();
+  const driver = resolveDriver(ownerValue);
   const [backend, thread, mode, ...rest] = routingArgs;
   const prompt = rest.join(' ');
 
@@ -583,6 +630,7 @@ async function main() {
     const argv = mode === 'resume'
       ? adapter.resume(session.native_session_id, augmentedPrompt, model, modeValue, effort)
       : adapter.fresh(augmentedPrompt, model, modeValue, effort);
+    steps.dispatched(model ?? adapter.defaultModel, effort ?? null);
     console.log(JSON.stringify(argv));
     return;
   }
@@ -633,6 +681,7 @@ async function main() {
       session.turn_count = 1;
       session.created_iso = new Date().toISOString();
       session.binding = { cwd: process.cwd() };
+      session.usage_total = null;
       delete session.compaction_detected;
     } else {
       session.turn_count = (session.turn_count ?? 1) + 1;
@@ -649,19 +698,39 @@ async function main() {
 
     session.status = 'running';
     session.run_started_iso = new Date().toISOString();
+    recordDriver(session, mode, driver, process.cwd(), session.run_started_iso);
     session.last_model = recordedModel;
     session.last_effort = recordedEffort;
     map.sessions[thread] = session;
     saveMap(map);
+    activeRun = { thread, record: { ...session } };
     return { ...session };
   });
+
+  if (userInterrupted) throw new RelayError('INTERRUPTED', 'dispatch interrupted');
+  steps.dispatched(recordedModel, recordedEffort);
 
   const augmentedPrompt = buildPinnedBlock(record.pinned_facts) + prompt;
   const argv = mode === 'resume'
     ? adapter.resume(record.native_session_id, augmentedPrompt, model, modeValue, effort)
     : adapter.fresh(augmentedPrompt, model, modeValue, effort);
   const env = scrubEnv(adapter.env);
-  const { code, signal, out, err, timedOut, cancelled, outputOverflow } = await runChild(argv, env, stdoutLimit.bytes);
+  steps.backendStart();
+  const { code, signal, out, err, timedOut, cancelled, outputOverflow, recordError } = await runChild(argv, env, stdoutLimit.bytes,
+    (pid) => {
+      const started_iso = new Date().toISOString();
+      return withLock(() => {
+        const map = loadMap();
+        const session = map.sessions[thread];
+        if (session && isSameSessionInstance(session, record)) {
+          session.run = { pid, wrapper_pid: process.pid, started_iso };
+          saveMap(map);
+        }
+      });
+    });
+  activeRun.facts = { last_exit_code: code, last_signal: signal, last_timed_out: timedOut,
+    last_cancelled_by_wrapper: cancelled };
+  if (recordError) throw recordError;
   if (outputOverflow) {
     console.error(
       `"${backend}" stdout exceeded the ${stdoutLimit.mb} MiB limit (${stdoutLimit.bytes} bytes); ` +
@@ -678,10 +747,13 @@ async function main() {
   const validId = typeof result.id === 'string' && result.id.trim().length > 0 &&
     !result.id.includes('\0');
   const parsed = { ...result, id: validId ? result.id : null };
+  steps.backendDone({ code, timedOut, cancelled,
+    success: code === 0 && !!parsed.answer && (mode === 'resume' || !!parsed.id) });
   if (result.id != null && !validId) {
     console.error(`"${backend}" returned an invalid session id: expected a non-empty string without null bytes.`);
   }
   let newId = null;
+  let outcomeRecorded = false;
 
   const touchedId = parsed.id ?? record.native_session_id;
   let compactionDetected = null;
@@ -727,15 +799,20 @@ async function main() {
         return;
       }
       session.status = 'ready';
+      delete session.run;
       session.last_run_iso = new Date().toISOString();
       session.last_exit_code = code;
       session.last_signal = signal;
       session.last_timed_out = timedOut;
       session.last_cancelled_by_wrapper = cancelled;
+      recordUsage(session, parsed.usage);
       if (compactionDetected === true) session.compaction_detected = true;
       map.sessions[thread] = session;
       saveMap(map);
+      outcomeRecorded = true;
     });
+    activeRun = null;
+    steps.recorded(outcomeRecorded);
     const reason = !parsed.id
       ? 'no parseable session id'
       : 'a session id but no usable answer (possibly an error response — check stdout_tail)';
@@ -808,15 +885,20 @@ async function main() {
       resumeFailureCount = session.consecutive_resume_failures;
     }
     session.status = 'ready';
+    delete session.run;
     session.last_run_iso = new Date().toISOString();
     session.last_exit_code = code;
     session.last_signal = signal;
     session.last_timed_out = timedOut;
     session.last_cancelled_by_wrapper = cancelled;
+    recordUsage(session, parsed.usage);
     if (compactionDetected === true) session.compaction_detected = true;
     map.sessions[thread] = session;
     saveMap(map);
+    outcomeRecorded = true;
   });
+  activeRun = null;
+  steps.recorded(outcomeRecorded);
 
   const finalExitCode = mode === 'resume' && !parsed.answer
     ? (userInterrupted ? interruptExitCode() : (code === 0 ? 3 : (code ?? 1)))
@@ -876,10 +958,30 @@ async function main() {
     }
     throw error;
   } finally {
+    await cleanupActiveRun();
     // withLock is deliberately not nested: both map critical sections are over
     // before the ledger takes the same hardened process lock.
     await appendLedgerEntry(ledgerEntry);
   }
+}
+
+async function cleanupActiveRun() {
+  if (!activeRun) return;
+  const { thread, record, facts } = activeRun;
+  await withLock(() => {
+    const map = loadMap();
+    const session = map.sessions[thread];
+    if (session?.status === 'running' && isSameSessionInstance(session, record)) {
+      session.status = 'ready';
+      Object.assign(session, facts ?? { last_exit_code: null, last_signal: interruptSignal,
+        last_timed_out: false, last_cancelled_by_wrapper: userInterrupted });
+      session.last_run_iso = new Date().toISOString();
+      recordUsage(session, null);
+      delete session.run;
+      saveMap(map);
+    }
+  });
+  activeRun = null;
 }
 
 function onSignal(signal) {
@@ -888,12 +990,17 @@ function onSignal(signal) {
       if (process.platform === 'win32') {
         // Reuse the already-started forceful tree kill; exiting immediately here
         // could discard its failure warning before the callback runs.
-        terminateActiveChild().then(() => process.exit(interruptExitCode()));
+        terminateActiveChild().then(async () => {
+          if (activeRun) await cleanupActiveRun();
+          process.exit(interruptExitCode());
+        });
         return;
       }
       killProcessTree(activeChildPgid, 'SIGKILL');
     }
-    exitAfterDiscoveryCleanup();
+    if (activeRun) {
+      cleanupActiveRun().then(() => exitAfterDiscoveryCleanup());
+    } else exitAfterDiscoveryCleanup();
     return;
   }
   userInterrupted = true;
@@ -910,6 +1017,8 @@ function onSignal(signal) {
       `\ncli-relay: ${signal} received — finishing in-flight bookkeeping before exit ` +
       '(Ctrl-C again to force)...',
     );
+  } else if (activeRun) {
+    process.exitCode = interruptExitCode();
   } else if (activeDiscoveryCount() > 0) {
     console.error(`\ncli-relay: ${signal} received — terminating backend discovery and exiting.`);
     exitAfterDiscoveryCleanup();
@@ -934,6 +1043,7 @@ process.on('SIGINT', () => onSignal('SIGINT'));
 process.on('SIGTERM', () => onSignal('SIGTERM'));
 
 main().catch((error) => {
+  steps?.fail(error);
   if (error instanceof RelayError) {
     const prefix = error.exitCode === 2 ? '' : 'cli-relay error: ';
     console.error(`${prefix}${error.message}`);

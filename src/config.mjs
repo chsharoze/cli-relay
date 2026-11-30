@@ -74,6 +74,7 @@ function loadConfig(raw) {
 }
 
 const RAW_CONFIG = readRawConfig();
+export const STEPS_ENABLED = RAW_CONFIG?.steps === true;
 export const CONFIG = Object.freeze(loadConfig(RAW_CONFIG));
 
 export const {

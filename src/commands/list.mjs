@@ -1,6 +1,40 @@
 import { MAP_PATH } from '../config.mjs';
 import { loadMap } from '../core/map-store.mjs';
 import { listLoopThreads } from '../governance/approval.mjs';
+import { resolveDriver, validOwner } from '../core/driver.mjs';
+import { RelayError } from '../core/errors.mjs';
+import { pidAlive } from '../core/run-state.mjs';
+import { loadArchive } from '../core/archive-store.mjs';
+
+export const THREAD_KEYS = Object.freeze(('thread backend status confirmed native_session_id turn_count created_iso ' +
+  'last_run_iso run_started_iso last_exit_code last_signal last_timed_out consecutive_resume_failures ' +
+  'last_model last_effort cwd owner last_driver run last_usage usage_total archived').split(' '));
+
+function listOptions(args) {
+  const options = {};
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--json' || arg === '--archived') options[arg.slice(2)] = true;
+    else if (arg === '--owner' || arg === '--status') {
+      const value = args[++i];
+      if (value === undefined || value === '' || value.startsWith('--') ||
+          (arg === '--owner' && !validOwner(value))) {
+        throw new RelayError('INVALID_LIST_FILTER', `${arg} requires a valid value`, { exitCode: 2 });
+      }
+      options[arg.slice(2)] = value;
+    }
+    // Historically list ignored extra arguments. Preserve that for unrelated tokens.
+  }
+  if (options.owner === 'me') options.owner = resolveDriver(undefined)?.id ?? null;
+  return options;
+}
+
+export function threadObject(thread, session, archived = false) {
+  const result = Object.fromEntries(THREAD_KEYS.map((key) => [key, session[key] ?? null]));
+  const run = session.status === 'running' && session.run
+    ? { ...session.run, alive: pidAlive(session.run.wrapper_pid) } : null;
+  return { ...result, thread, cwd: session.binding?.cwd ?? null, run, archived };
+}
 
 function truncId(id, max = 24) {
   if (id == null) return '-';
@@ -13,11 +47,24 @@ function formatLoopThread(entry) {
   return `  ${entry.thread}  ${entry.verdict ?? '-'}  ${reviewer}  ${entry.recorded_at ?? '-'}`;
 }
 
-export function cmdList() {
+export function cmdList(args = []) {
+  const options = listOptions(args);
   const map = loadMap();
-  const names = Object.keys(map.sessions);
+  const entries = [...Object.entries(map.sessions).map(([name, session]) => [name, session, false]),
+    ...(options.archived ? Object.entries(loadArchive().sessions).map(([name, session]) => [name, session, true]) : [])]
+    .filter(([, session]) =>
+      (options.owner === undefined || (options.owner !== null &&
+        (session.owner?.id === options.owner || session.last_driver?.id === options.owner))) &&
+      (options.status === undefined || session.status === options.status));
+  if (options.json) {
+    console.log(JSON.stringify({ contract: 1, threads: entries.sort(([a], [b]) => a.localeCompare(b))
+      .map(([name, session, archived]) => threadObject(name, session, archived)) }));
+    return;
+  }
+  const names = entries.map(([name]) => name);
   // Best-effort: a corrupt approvals.json returns [] rather than breaking session listing.
-  const loopOnly = listLoopThreads().filter((entry) => !names.includes(entry.thread));
+  const loopOnly = options.owner !== undefined || options.status !== undefined ? [] :
+    listLoopThreads().filter((entry) => !names.includes(entry.thread));
   if (names.length === 0 && loopOnly.length === 0) {
     console.log(`no threads recorded in ${MAP_PATH}`);
     return;
@@ -26,8 +73,7 @@ export function cmdList() {
     'thread', 'backend', 'confirmed', 'native_session_id', 'status', 'turns', 'created_iso',
     'last_run_iso', 'last_exit_code', 'resume_fails', 'compacted', 'pins',
   ];
-  const rows = names.sort().map((name) => {
-    const session = map.sessions[name];
+  const rows = entries.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([name, session, archived]) => {
     return {
       thread: name,
       backend: session.backend ?? '?',
@@ -43,8 +89,10 @@ export function cmdList() {
         ? 'YES'
         : session.compaction_detected === false ? 'no' : '-',
       pins: session.pinned_facts?.length ?? 0,
+      ...(options.archived ? { archived: archived ? 'yes' : 'no' } : {}),
     };
   });
+  if (options.archived) columns.push('archived');
   if (rows.length > 0) {
     const widths = Object.fromEntries(
       columns.map((column) => [

@@ -1,5 +1,7 @@
 import { spawn } from 'node:child_process';
 import { EXPECTED_BACKENDS } from '../adapter-loader.mjs';
+import { loadMap } from '../core/map-store.mjs';
+import { eligibleThreads } from '../core/archive-store.mjs';
 
 const REQUIRED_BACKEND_SET = new Set(EXPECTED_BACKENDS);
 
@@ -69,5 +71,11 @@ export async function cmdDoctor(adapters, isAvailable = realWhichCheck) {
   // (1-3 of the four built-in backends present) is the documented normal setup (README,
   // Prerequisites: "you don't need all four") and passes the gate. Custom user adapters are
   // reported in the output above but never affect it — they're optional by definition.
+  try {
+    const count = eligibleThreads(loadMap().sessions).length;
+    if (count > 0) console.log(`archive: ${count} eligible thread(s) (cli-relay archive)`);
+  } catch {
+    // A broken map must not take down the existing backend diagnostic gate.
+  }
   return requiredAvailable > 0;
 }

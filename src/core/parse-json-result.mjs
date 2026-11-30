@@ -1,4 +1,16 @@
-export function parseJsonResult(stdout, fields) {
+import { normalizeUsage } from './usage.mjs';
+
+export function parseJsonResult(stdout, fields, extractUsage) {
+  const result = (value) => {
+    let usage = null;
+    try { usage = normalizeUsage(value && extractUsage ? extractUsage(value) : null); }
+    catch { /* Optional usage must not discard an otherwise usable answer. */ }
+    return {
+      id: value?.[fields.id] ?? null,
+      answer: value?.[fields.answer] ?? null,
+      ...(extractUsage ? { usage } : {}),
+    };
+  };
   const hasFields = (value) => value && typeof value === 'object' &&
     (fields.id in value || fields.answer in value);
 
@@ -6,7 +18,7 @@ export function parseJsonResult(stdout, fields) {
   try {
     const value = JSON.parse(trimmed);
     if (hasFields(value)) {
-      return { id: value[fields.id] ?? null, answer: value[fields.answer] ?? null };
+      return result(value);
     }
   } catch {
     // Not one JSON object. Fall through to the NDJSON scan.
@@ -17,8 +29,8 @@ export function parseJsonResult(stdout, fields) {
     let value;
     try { value = JSON.parse(lines[index]); } catch { continue; }
     if (hasFields(value)) {
-      return { id: value[fields.id] ?? null, answer: value[fields.answer] ?? null };
+      return result(value);
     }
   }
-  return { id: null, answer: null };
+  return result(null);
 }
