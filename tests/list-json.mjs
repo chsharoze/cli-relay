@@ -29,6 +29,9 @@ try {
     assert.match(plain,/codex/); assert.doesNotMatch(plain,/agy/);
     assert.match(ok(h.run(['list','--owner','missing'])).out,/no threads recorded/);
     assert.match(ok(h.run(['list'])).out,/agy/);
+    assert.equal(list('--owner=b', '--status=ready').threads.length, 1);
+    for (const args of [['--json','--owenr=b'], ['--owner=b','--typo'], ['--status=ready','--typo'], ['--archived','--typo'], ['--json','--owner='], ['--json','--status=']]) ok(h.run(['list',...args]),2);
+    ok(h.run(['list','--old-ignored-flag']));
     for (const arg of ['--owner','--status']) ok(h.run(['list',arg]),2);
   });
 } finally { h.finish(); }

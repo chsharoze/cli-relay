@@ -1566,6 +1566,16 @@ echo "== archive and restore (hermetic) =="
 node "$(dirname "$ROUTE")/tests/archive.mjs"
 check "archive eligibility, collisions, restore and destination-first failure safety" 0 "$?"
 
+echo "== review regressions: real ps, cross-group trees, cleanup and compatibility =="
+node "$(dirname "$ROUTE")/tests/cancel-regressions.mjs"
+check "real wrapper guard, cancel timeout/races, zombie/ESRCH recovery and unlocked grace" 0 "$?"
+node "$(dirname "$ROUTE")/tests/process-tree-integration.mjs"
+check "descendant groups on timeout, signals, forced exit and cancellation" 0 "$?"
+node "$(dirname "$ROUTE")/tests/dispatch-regressions.mjs"
+check "registration/cleanup failures, signal gap and bounded forced cleanup" 0 "$?"
+node "$(dirname "$ROUTE")/tests/compatibility.mjs"
+check "1.2.3 golden stdout/stderr/exit with and without Claude driver identity" 0 "$?"
+
 rm -rf "$FAKE_DIR" "$WORK"
 
 echo

@@ -43,7 +43,7 @@ try {
     const all=jsonList('--archived','--owner','driver');assert.equal(all.length,2);assert.equal(all.find((x)=>x.thread==='old').archived,true);
     assert.match(ok(h.run(['list','--archived','--status','ready'])).out,/archived/);
     assert.doesNotMatch(ok(h.run(['doctor'])).out,/archive:/);
-    for(const args of [['--older-than'],['--older-than','-1'],['--older-than','NaN'],['--unknown']]) ok(h.run(['archive',...args]),2);
+    for(const args of [['--older-than'],['--older-than','-1'],['--older-than','NaN'],['--older-than',' '],['--older-than','1e-9'],['--older-than','0x1'],['--older-than','1.5'],['--unknown']]) ok(h.run(['archive',...args]),2);
     assert.match(ok(h.run(['archive','--older-than','0'])).out,/1 eligible/);
   });
   await h.test('archived resume is one-line refusal, fresh proceeds; unarchive refuses live conflict',()=>{
@@ -79,8 +79,8 @@ try {
     h.seed({old:record});seedArchive({});
     failing('archive',archivePath);assert.deepEqual(h.sessions().old,record);assert.deepEqual(archive().sessions,{});
     failing('archive',h.mapPath);assert.deepEqual(h.sessions().old,record);assert.ok(archive().sessions.old);
-    // Retry after the simulated interruption keeps every previous copy.
-    ok(h.run(['archive','--apply']));assert.equal(h.sessions().old,undefined);assert.equal(Object.keys(archive().sessions).length,2);
+    // Retry preserves the original archive entry without rotating identical copies.
+    ok(h.run(['archive','--apply']));assert.equal(h.sessions().old,undefined);assert.equal(Object.keys(archive().sessions).length,1);
     failing('unarchive',h.mapPath);assert.ok(archive().sessions.old);assert.equal(h.sessions().old,undefined);
     failing('unarchive',archivePath);assert.deepEqual(h.sessions().old,record);assert.ok(archive().sessions.old);
   });

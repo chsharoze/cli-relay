@@ -12,6 +12,7 @@ import vm from 'node:vm';
 const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
 const originalKill = process.kill;
 const originalExecFile = childProcess.execFile;
+const originalExecFileSync = childProcess.execFileSync;
 const originalError = console.error;
 let killCalls = [];
 let execCalls = [];
@@ -28,6 +29,7 @@ function reset(platform) {
     args.at(-1)(null, '', '');
     return new EventEmitter();
   };
+  childProcess.execFileSync = () => '';
   console.error = (...args) => warnings.push(args.join(' '));
   syncBuiltinESMExports();
 }
@@ -42,7 +44,7 @@ function assertTaskkill(pid) {
 }
 
 try {
-  const { killProcessTree, isProcessGroupAlive } = await import('../src/core/process-tree.mjs');
+  const { killProcessTree, isProcessGroupAlive, isProcessTreeAlive } = await import('../src/core/process-tree.mjs');
 
   for (const platform of ['darwin', 'linux']) {
     reset(platform);
@@ -109,6 +111,37 @@ try {
   }
   console.log('PASS: an unspawned child never triggers a process-tree kill');
 
+  {
+    reset('darwin');
+    const groups = new Set();
+    childProcess.execFileSync = () => `102 101 102\n101 100 101\n${process.pid} 1 900\n103 100 900\n104 103 104\n`;
+    syncBuiltinESMExports();
+    killProcessTree(100, 'SIGTERM', groups);
+    assert.deepEqual(killCalls, [[-102,'SIGTERM'],[-104,'SIGTERM'],[-101,'SIGTERM'],[-100,'SIGTERM']]);
+    assert.equal(groups.has(900),false,'never signal the caller process group');
+    childProcess.execFileSync = () => ''; // parent chain has disappeared
+    syncBuiltinESMExports();
+    killCalls=[];
+    killProcessTree(100,'SIGKILL',groups);
+    assert.deepEqual(killCalls,[[-102,'SIGKILL'],[-104,'SIGKILL'],[-101,'SIGKILL'],[-100,'SIGKILL']]);
+    killCalls=[];
+    childProcess.execFileSync = () => '201 1 100\n202 201 202\n';
+    syncBuiltinESMExports();
+    killProcessTree(100,'SIGKILL',groups);
+    assert.ok(groups.has(202),'walk from surviving root-group members after root exit');
+    killCalls=[];
+    childProcess.execFileSync = () => { throw new Error('ps unavailable'); };
+    syncBuiltinESMExports();
+    killProcessTree(100,'SIGKILL');
+    assert.deepEqual(killCalls,[[-100,'SIGKILL']]);
+    assert.deepEqual(warnings,[],'missing optional ps must preserve default diagnostics');
+    killCalls=[];
+    for(const pid of [1,0,-1,'100'])killProcessTree(pid,'SIGKILL');
+    assert.equal(isProcessGroupAlive(1),false);
+    assert.deepEqual(killCalls,[]);
+    console.log('PASS: recursive descendant groups survive parent loss and exclude the caller group');
+  }
+
   // Evaluate the real lifecycle functions, not a duplicate implementation. Fake
   // children and timers keep Windows branch checks runnable without Windows or a
   // real taskkill command, and expose races between child close and kill completion.
@@ -137,7 +170,7 @@ try {
       console,
       process: { platform, exit: (code) => exits.push(code) },
       killProcessTree,
-      isProcessGroupAlive,
+      isProcessTreeAlive,
       // No discovery runs in these lifecycle fixtures; the signal path still consults it.
       activeDiscoveryCount: () => 0,
       terminateDiscoveryChildren: () => null,
@@ -276,6 +309,7 @@ try {
   Object.defineProperty(process, 'platform', originalPlatform);
   process.kill = originalKill;
   childProcess.execFile = originalExecFile;
+  childProcess.execFileSync = originalExecFileSync;
   console.error = originalError;
   syncBuiltinESMExports();
 }

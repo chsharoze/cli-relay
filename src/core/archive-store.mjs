@@ -2,6 +2,7 @@ import { closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, r
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { STATE_DIR } from '../config.mjs';
+import { isDeepStrictEqual } from 'node:util';
 
 export const ARCHIVE_PATH = join(STATE_DIR, 'archive.json');
 
@@ -52,6 +53,9 @@ export function eligibleThreads(sessions, days = 30, now = Date.now()) {
 export function addArchived(archive, thread, session, iso) {
   if (Object.hasOwn(archive.sessions, thread)) {
     const older = archive.sessions[thread];
+    const { archived_iso: _olderIso, ...olderRecord } = older;
+    const { archived_iso: _newIso, ...newRecord } = session;
+    if (isDeepStrictEqual(olderRecord, newRecord)) return;
     const base = `${thread}@${older.archived_iso ?? 'unknown'}`;
     let key = base;
     let suffix = 1;

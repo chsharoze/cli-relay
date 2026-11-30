@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ENV_BASE } from '../core/adapter-env.mjs';
 import { isEffortLevel } from '../core/effort.mjs';
+import { normalizeUsage } from '../core/usage.mjs';
 
 const DEFAULT_MODEL = 'gpt-6.1-sol';
 
@@ -115,20 +116,24 @@ export default {
     };
   },
   env: ENV_BASE,
+  // codex reports running totals for the native session on each turn, not per-turn numbers.
+  usageCumulative: true,
   parse(stdout) {
     let id = null;
     let answer = null;
+    let usage = null;
     for (const line of stdout.split('\n')) {
       if (!line.trim()) continue;
       let event;
       try { event = JSON.parse(line); } catch { continue; }
+      if (event.type === 'turn.completed') usage = normalizeUsage(event.usage);
       if (event.type === 'thread.started' && event.thread_id) id = event.thread_id;
       if (event.type === 'item.completed' &&
           event.item?.type === 'agent_message' && event.item.text) {
         answer = event.item.text;
       }
     }
-    return { id, answer };
+    return { id, answer, usage };
   },
   classifyFailure(out, err) {
     return [...out.split('\n'), ...err.split('\n')]

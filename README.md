@@ -58,20 +58,36 @@ records; approval-only threads remain in the unfiltered plain table.
 
 ## Run liveness and cancellation
 
-After spawn the map records `run: { pid, wrapper_pid, started_iso }`; it is removed
+After spawn the map records `run: { pid, wrapper_pid, started_iso, wrapper_started_iso }`; it is removed
 when the run ends, including errors, timeout, cancellation and interrupts.
 `list --json` returns `run: null` unless running; a recorded run adds `alive`, a
-signal-0 probe of the wrapper at read time.
+signal-0 probe of the wrapper at read time, with zombie wrappers treated as dead.
 
 `cli-relay cancel <thread> [--force]` signals a live wrapper with SIGTERM and waits
 up to 10 seconds for its bookkeeping. An orphaned backend is stopped with the
 existing process-tree cleanup and the record is marked ready with
 `last_cancelled_by_wrapper: false` and `last_signal: "SIGTERM"`. A non-running
 thread exits 0. Before signalling, `ps -o command= -p <pid>` must identify the
-wrapper as cli-relay; for an orphan, `ps -o lstart=` must match the recorded spawn
-within two seconds (ps timestamps have second precision). Uncertain PIDs are
-refused with exit 1 unless `--force` is explicit. Invalid or absent PIDs cannot be
-cancelled safely, even with force; pre-upgrade running records may need `reset`.
+wrapper as a Node cli-relay dispatch for this thread, and its `ps -o lstart=`
+must match `wrapper_started_iso` within two seconds. An unverifiable, reused or
+zombie wrapper is never signalled; cancellation falls back to its backend.
+For the backend, `ps -o lstart=` must match the recorded spawn within two seconds
+(ps timestamps have second precision). `--force` overrides only this backend check.
+Missing run metadata can be cleared with `--force`, without signalling any process;
+invalid PID records remain refused.
+
+POSIX termination snapshots `ps -ax -o pid=,ppid=,pgid=`, walks the backend's
+parent chain, and signals each distinct descendant group. Captured groups are
+retained through the grace period and SIGKILL escalation, including after the
+leader exits. Descendants are unreachable once their parent chain is gone before
+the snapshot. The orphan grace period does not hold the session-map lock; the
+record is checked again under the lock before changing its status.
+
+A second interrupt kills the tracked tree immediately and gives best-effort map
+cleanup a 250 ms lock deadline. On successful cleanup it marks the thread ready
+and removes `run`, a change from 1.2.3's stale-running record after forced exit.
+If cleanup cannot acquire the lock or read/write the map, the signal exit code
+is preserved (130 for SIGINT, 143 for SIGTERM); stale metadata can remain.
 
 ## Step progress (opt in)
 
@@ -96,7 +112,8 @@ A dry run emits only the dispatch steps because it spawns no run and records no 
 ## Usage capture
 
 Adapters may return `{ id, answer, usage }`. `usage` is null or an object of numeric
-`input_tokens`, `output_tokens`, `cached_input_tokens`, `total_tokens`, `cost_usd`.
+`input_tokens`, `output_tokens`, `cached_input_tokens`, `cache_write_input_tokens`,
+`reasoning_output_tokens`, `total_tokens`, `cost_usd`.
 The JSON-result helper accepts an optional third argument, `extractUsage(value)`;
 unknown fields and non-finite or non-number values are discarded. No totals are
 inferred from token components. Each recorded turn stores `last_usage` and adds
@@ -104,27 +121,36 @@ its numeric fields to `usage_total`; null usage clears last_usage and leaves the
 total unchanged. Fresh resets the total. Usage is stored even on failed turns
 when the adapter provides it. Both fields are available through `list --json`.
 
-The built-in codex, claude-code, agy and command-code adapters currently leave
-usage null: the repository's existing fixtures and their installed `--help`
-output do not confirm usage output field names. Custom adapters can supply verified
-usage; no backend fields are guessed.
+Codex usage fields are verified from the captured `turn.completed` line in
+`tests/fixtures/codex-turn-completed.jsonl`. Its adapter takes the last such event,
+keeps cache-read, cache-write and reasoning counts, and never synthesizes
+`total_tokens`. Codex reports running totals for its native session on every turn
+(checked on a real fresh then resume), so the adapter sets `usageCumulative: true`:
+`usage_total` is the reported value and `last_usage` is the difference from the
+previous total. An adapter without that flag is treated as per-turn and summed.
+The claude-code, agy and command-code usage fields remain unverified and null.
+Custom adapters may supply their own verified usage.
 
 ## Archive and restore
 
 `cli-relay archive [--older-than <days>] [--apply]` defaults to 30 days. Without
 `--apply` it prints eligible threads, backends, last activity and a count, changing
-nothing. Days may be any finite non-negative number, including fractional days.
+nothing. Days must be finite non-negative whole days written with digits only.
 A record must be non-running, have a usable `created_iso` older than the cutoff,
 and have its newest usable creation, last-run or run-start date older than that
 cutoff. Missing or invalid creation dates are never eligible. There is no automatic
-archiving. Doctor adds an eligible count only when it is positive.
+archiving. Doctor adds an eligible count only when it is positive. This doctor
+line is the one stated exception to byte-identical default command output,
+apart from the explicitly required help/usage updates.
 
 With `--apply`, a map lock protects the entire move. Whole records, including pins,
 are written atomically to `~/.cli-relay/archive.json` (version 1, mode 0600) before
 removal from the live map. An interruption between writes leaves a duplicate,
 never a lost record. Governance and loop files are untouched. When an archived
 name already exists, its older record moves to `<thread>@<its archived_iso>`;
-if that alias also exists, an additional `@1`, `@2`, etc. preserves every copy.
+if that alias also exists, an additional `@1`, `@2`, etc. preserves every distinct
+copy. Retrying a move with identical contents (ignoring `archived_iso`) keeps the
+original archive entry without creating a duplicate alias.
 
 `cli-relay unarchive <thread>` restores the exact stored name, drops `archived_iso`,
 and refuses to overwrite a live name. Restore also writes its destination first.
@@ -952,9 +978,8 @@ repo-mutation, wrong-path, and non-APPROVED-verdict rejection).
 - `claude-code` calls consume real Claude usage: with `CLAUDE_CODE_OAUTH_TOKEN` they count
   against your Claude plan's usage limits, and with an API key they bill per token (a short test
   call was ~$0.07-0.13 in API terms). Not free for testing the way codex/agy effectively are.
-- Grandchild processes that double-fork/setsid out of a backend's process group would survive
-  a router-initiated kill (documented in `cli-relay.mjs`, not solved — no known instance of this
-  happening yet).
+- POSIX descendant cleanup crosses process groups while the parent chain is visible.
+  Descendants that lose their parent chain before the termination snapshot are unreachable.
 - **`SPAWN_TIMEOUT_MS` bumped 10m → 20m (2026-08-24).** Observed live 2026-08-20: at least 3
   real threads doing genuine audit-scale work hit `last_timed_out: true`, not stuck processes.
   20m is still a

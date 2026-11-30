@@ -1,0 +1,377 @@
+{
+  "revision": "91d013b",
+  "backendBody": "const args=process.argv.slice(2),p=args.includes('-p')?args[args.indexOf('-p')+1]:args.at(-1);\nconst id=p==='NOID'?null:'stub-id',answer=p==='NOANSWER'?null:'ok';\nif(process.argv[1].endsWith('/codex')){console.log(JSON.stringify({type:'thread.started',thread_id:id}));console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:answer}}));}\nelse console.log(JSON.stringify({conversation_id:id,response:answer,session_id:id,result:answer,sessionId:id,finalText:answer}));\nif(p==='NONZERO')process.exitCode=7;",
+  "cases": [
+    {
+      "args": [
+        "agy",
+        "t",
+        "fresh",
+        "p"
+      ],
+      "sessions": {},
+      "expected": {
+        "code": 0,
+        "out": "{\n  \"backend\": \"agy\",\n  \"thread\": \"t\",\n  \"native_session_id\": \"stub-id\",\n  \"exit_code\": 0,\n  \"signal\": null,\n  \"timed_out\": false,\n  \"cancelled_by_wrapper\": false,\n  \"answer_parsed\": true,\n  \"answer\": \"ok\",\n  \"auto_unconfirmed\": false,\n  \"turn_count\": 1,\n  \"pins_injected\": 0,\n  \"compaction_detected\": null,\n  \"stdout_tail\": \"{\\\"conversation_id\\\":\\\"stub-id\\\",\\\"response\\\":\\\"ok\\\",\\\"session_id\\\":\\\"stub-id\\\",\\\"result\\\":\\\"ok\\\",\\\"sessionId\\\":\\\"stub-id\\\",\\\"finalText\\\":\\\"ok\\\"}\\n\"\n}\n",
+        "err": ""
+      }
+    },
+    {
+      "args": [
+        "agy",
+        "t",
+        "fresh",
+        "NOID"
+      ],
+      "sessions": {},
+      "expected": {
+        "code": 1,
+        "out": "",
+        "err": "\"agy\" gave no parseable session id on a fresh run — NOT marking confirmed.\nstderr tail:\n\nstdout tail:\n{\"conversation_id\":null,\"response\":\"ok\",\"session_id\":null,\"result\":\"ok\",\"sessionId\":null,\"finalText\":\"ok\"}\n\n"
+      }
+    },
+    {
+      "args": [
+        "agy",
+        "t",
+        "fresh",
+        "NOANSWER"
+      ],
+      "sessions": {},
+      "expected": {
+        "code": 3,
+        "out": "",
+        "err": "\"agy\" gave a session id but no usable answer (possibly an error response — check stdout_tail) on a fresh run — NOT marking confirmed.\nstderr tail:\n\nstdout tail:\n{\"conversation_id\":\"stub-id\",\"response\":null,\"session_id\":\"stub-id\",\"result\":null,\"sessionId\":\"stub-id\",\"finalText\":null}\n\n"
+      }
+    },
+    {
+      "args": [
+        "agy",
+        "t",
+        "fresh",
+        "NONZERO"
+      ],
+      "sessions": {},
+      "expected": {
+        "code": 7,
+        "out": "{\n  \"backend\": \"agy\",\n  \"thread\": \"t\",\n  \"native_session_id\": \"stub-id\",\n  \"exit_code\": 7,\n  \"signal\": null,\n  \"timed_out\": false,\n  \"cancelled_by_wrapper\": false,\n  \"answer_parsed\": true,\n  \"answer\": \"ok\",\n  \"auto_unconfirmed\": false,\n  \"turn_count\": 1,\n  \"pins_injected\": 0,\n  \"compaction_detected\": null,\n  \"stdout_tail\": \"{\\\"conversation_id\\\":\\\"stub-id\\\",\\\"response\\\":\\\"ok\\\",\\\"session_id\\\":\\\"stub-id\\\",\\\"result\\\":\\\"ok\\\",\\\"sessionId\\\":\\\"stub-id\\\",\\\"finalText\\\":\\\"ok\\\"}\\n\"\n}\n",
+        "err": ""
+      }
+    },
+    {
+      "args": [
+        "codex",
+        "t",
+        "fresh",
+        "p"
+      ],
+      "sessions": {},
+      "expected": {
+        "code": 0,
+        "out": "{\n  \"backend\": \"codex\",\n  \"thread\": \"t\",\n  \"native_session_id\": \"stub-id\",\n  \"exit_code\": 0,\n  \"signal\": null,\n  \"timed_out\": false,\n  \"cancelled_by_wrapper\": false,\n  \"answer_parsed\": true,\n  \"answer\": \"ok\",\n  \"auto_unconfirmed\": false,\n  \"turn_count\": 1,\n  \"pins_injected\": 0,\n  \"compaction_detected\": false,\n  \"stdout_tail\": \"{\\\"type\\\":\\\"thread.started\\\",\\\"thread_id\\\":\\\"stub-id\\\"}\\n{\\\"type\\\":\\\"item.completed\\\",\\\"item\\\":{\\\"type\\\":\\\"agent_message\\\",\\\"text\\\":\\\"ok\\\"}}\\n\"\n}\n",
+        "err": ""
+      }
+    },
+    {
+      "args": [
+        "codex",
+        "t",
+        "fresh",
+        "NOID"
+      ],
+      "sessions": {},
+      "expected": {
+        "code": 1,
+        "out": "",
+        "err": "\"codex\" gave no parseable session id on a fresh run — NOT marking confirmed.\nstderr tail:\n\nstdout tail:\n{\"type\":\"thread.started\",\"thread_id\":null}\n{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"ok\"}}\n\n"
+      }
+    },
+    {
+      "args": [
+        "codex",
+        "t",
+        "fresh",
+        "NOANSWER"
+      ],
+      "sessions": {},
+      "expected": {
+        "code": 3,
+        "out": "",
+        "err": "\"codex\" gave a session id but no usable answer (possibly an error response — check stdout_tail) on a fresh run — NOT marking confirmed.\nstderr tail:\n\nstdout tail:\n{\"type\":\"thread.started\",\"thread_id\":\"stub-id\"}\n{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":null}}\n\n"
+      }
+    },
+    {
+      "args": [
+        "codex",
+        "t",
+        "fresh",
+        "NONZERO"
+      ],
+      "sessions": {},
+      "expected": {
+        "code": 7,
+        "out": "{\n  \"backend\": \"codex\",\n  \"thread\": \"t\",\n  \"native_session_id\": \"stub-id\",\n  \"exit_code\": 7,\n  \"signal\": null,\n  \"timed_out\": false,\n  \"cancelled_by_wrapper\": false,\n  \"answer_parsed\": true,\n  \"answer\": \"ok\",\n  \"auto_unconfirmed\": false,\n  \"turn_count\": 1,\n  \"pins_injected\": 0,\n  \"compaction_detected\": false,\n  \"stdout_tail\": \"{\\\"type\\\":\\\"thread.started\\\",\\\"thread_id\\\":\\\"stub-id\\\"}\\n{\\\"type\\\":\\\"item.completed\\\",\\\"item\\\":{\\\"type\\\":\\\"agent_message\\\",\\\"text\\\":\\\"ok\\\"}}\\n\"\n}\n",
+        "err": ""
+      }
+    },
+    {
+      "args": [
+        "claude-code",
+        "t",
+        "fresh",
+        "p"
+      ],
+      "sessions": {},
+      "expected": {
+        "code": 0,
+        "out": "{\n  \"backend\": \"claude-code\",\n  \"thread\": \"t\",\n  \"native_session_id\": \"stub-id\",\n  \"exit_code\": 0,\n  \"signal\": null,\n  \"timed_out\": false,\n  \"cancelled_by_wrapper\": false,\n  \"answer_parsed\": true,\n  \"answer\": \"ok\",\n  \"auto_unconfirmed\": false,\n  \"turn_count\": 1,\n  \"pins_injected\": 0,\n  \"compaction_detected\": null,\n  \"stdout_tail\": \"{\\\"conversation_id\\\":\\\"stub-id\\\",\\\"response\\\":\\\"ok\\\",\\\"session_id\\\":\\\"stub-id\\\",\\\"result\\\":\\\"ok\\\",\\\"sessionId\\\":\\\"stub-id\\\",\\\"finalText\\\":\\\"ok\\\"}\\n\"\n}\n",
+        "err": ""
+      }
+    },
+    {
+      "args": [
+        "claude-code",
+        "t",
+        "fresh",
+        "NOID"
+      ],
+      "sessions": {},
+      "expected": {
+        "code": 1,
+        "out": "",
+        "err": "\"claude-code\" gave no parseable session id on a fresh run — NOT marking confirmed.\nstderr tail:\n\nstdout tail:\n{\"conversation_id\":null,\"response\":\"ok\",\"session_id\":null,\"result\":\"ok\",\"sessionId\":null,\"finalText\":\"ok\"}\n\n"
+      }
+    },
+    {
+      "args": [
+        "claude-code",
+        "t",
+        "fresh",
+        "NOANSWER"
+      ],
+      "sessions": {},
+      "expected": {
+        "code": 3,
+        "out": "",
+        "err": "\"claude-code\" gave a session id but no usable answer (possibly an error response — check stdout_tail) on a fresh run — NOT marking confirmed.\nstderr tail:\n\nstdout tail:\n{\"conversation_id\":\"stub-id\",\"response\":null,\"session_id\":\"stub-id\",\"result\":null,\"sessionId\":\"stub-id\",\"finalText\":null}\n\n"
+      }
+    },
+    {
+      "args": [
+        "claude-code",
+        "t",
+        "fresh",
+        "NONZERO"
+      ],
+      "sessions": {},
+      "expected": {
+        "code": 7,
+        "out": "{\n  \"backend\": \"claude-code\",\n  \"thread\": \"t\",\n  \"native_session_id\": \"stub-id\",\n  \"exit_code\": 7,\n  \"signal\": null,\n  \"timed_out\": false,\n  \"cancelled_by_wrapper\": false,\n  \"answer_parsed\": true,\n  \"answer\": \"ok\",\n  \"auto_unconfirmed\": false,\n  \"turn_count\": 1,\n  \"pins_injected\": 0,\n  \"compaction_detected\": null,\n  \"stdout_tail\": \"{\\\"conversation_id\\\":\\\"stub-id\\\",\\\"response\\\":\\\"ok\\\",\\\"session_id\\\":\\\"stub-id\\\",\\\"result\\\":\\\"ok\\\",\\\"sessionId\\\":\\\"stub-id\\\",\\\"finalText\\\":\\\"ok\\\"}\\n\"\n}\n",
+        "err": ""
+      }
+    },
+    {
+      "args": [
+        "command-code",
+        "t",
+        "fresh",
+        "p"
+      ],
+      "sessions": {},
+      "expected": {
+        "code": 0,
+        "out": "{\n  \"backend\": \"command-code\",\n  \"thread\": \"t\",\n  \"native_session_id\": \"stub-id\",\n  \"exit_code\": 0,\n  \"signal\": null,\n  \"timed_out\": false,\n  \"cancelled_by_wrapper\": false,\n  \"answer_parsed\": true,\n  \"answer\": \"ok\",\n  \"auto_unconfirmed\": false,\n  \"turn_count\": 1,\n  \"pins_injected\": 0,\n  \"compaction_detected\": false,\n  \"stdout_tail\": \"{\\\"conversation_id\\\":\\\"stub-id\\\",\\\"response\\\":\\\"ok\\\",\\\"session_id\\\":\\\"stub-id\\\",\\\"result\\\":\\\"ok\\\",\\\"sessionId\\\":\\\"stub-id\\\",\\\"finalText\\\":\\\"ok\\\"}\\n\"\n}\n",
+        "err": ""
+      }
+    },
+    {
+      "args": [
+        "command-code",
+        "t",
+        "fresh",
+        "NOID"
+      ],
+      "sessions": {},
+      "expected": {
+        "code": 1,
+        "out": "",
+        "err": "\"command-code\" gave no parseable session id on a fresh run — NOT marking confirmed.\nstderr tail:\n\nstdout tail:\n{\"conversation_id\":null,\"response\":\"ok\",\"session_id\":null,\"result\":\"ok\",\"sessionId\":null,\"finalText\":\"ok\"}\n\n"
+      }
+    },
+    {
+      "args": [
+        "command-code",
+        "t",
+        "fresh",
+        "NOANSWER"
+      ],
+      "sessions": {},
+      "expected": {
+        "code": 3,
+        "out": "",
+        "err": "\"command-code\" gave a session id but no usable answer (possibly an error response — check stdout_tail) on a fresh run — NOT marking confirmed.\nstderr tail:\n\nstdout tail:\n{\"conversation_id\":\"stub-id\",\"response\":null,\"session_id\":\"stub-id\",\"result\":null,\"sessionId\":\"stub-id\",\"finalText\":null}\n\n"
+      }
+    },
+    {
+      "args": [
+        "command-code",
+        "t",
+        "fresh",
+        "NONZERO"
+      ],
+      "sessions": {},
+      "expected": {
+        "code": 7,
+        "out": "{\n  \"backend\": \"command-code\",\n  \"thread\": \"t\",\n  \"native_session_id\": \"stub-id\",\n  \"exit_code\": 7,\n  \"signal\": null,\n  \"timed_out\": false,\n  \"cancelled_by_wrapper\": false,\n  \"answer_parsed\": true,\n  \"answer\": \"ok\",\n  \"auto_unconfirmed\": false,\n  \"turn_count\": 1,\n  \"pins_injected\": 0,\n  \"compaction_detected\": false,\n  \"stdout_tail\": \"{\\\"conversation_id\\\":\\\"stub-id\\\",\\\"response\\\":\\\"ok\\\",\\\"session_id\\\":\\\"stub-id\\\",\\\"result\\\":\\\"ok\\\",\\\"sessionId\\\":\\\"stub-id\\\",\\\"finalText\\\":\\\"ok\\\"}\\n\"\n}\n",
+        "err": ""
+      }
+    },
+    {
+      "args": [
+        "agy",
+        "t",
+        "resume",
+        "p"
+      ],
+      "sessions": {
+        "t": {
+          "backend": "agy",
+          "confirmed": true,
+          "native_session_id": "stub-id",
+          "status": "ready",
+          "turn_count": 1
+        }
+      },
+      "expected": {
+        "code": 0,
+        "out": "{\n  \"backend\": \"agy\",\n  \"thread\": \"t\",\n  \"native_session_id\": \"stub-id\",\n  \"exit_code\": 0,\n  \"signal\": null,\n  \"timed_out\": false,\n  \"cancelled_by_wrapper\": false,\n  \"answer_parsed\": true,\n  \"answer\": \"ok\",\n  \"resume_failure_count\": 0,\n  \"auto_unconfirmed\": false,\n  \"turn_count\": 2,\n  \"pins_injected\": 0,\n  \"compaction_detected\": null,\n  \"stdout_tail\": \"{\\\"conversation_id\\\":\\\"stub-id\\\",\\\"response\\\":\\\"ok\\\",\\\"session_id\\\":\\\"stub-id\\\",\\\"result\\\":\\\"ok\\\",\\\"sessionId\\\":\\\"stub-id\\\",\\\"finalText\\\":\\\"ok\\\"}\\n\"\n}\n",
+        "err": ""
+      }
+    },
+    {
+      "args": [
+        "agy",
+        "t",
+        "resume",
+        "NOANSWER"
+      ],
+      "sessions": {
+        "t": {
+          "backend": "agy",
+          "confirmed": true,
+          "native_session_id": "stub-id",
+          "status": "ready",
+          "turn_count": 1
+        }
+      },
+      "expected": {
+        "code": 3,
+        "out": "{\n  \"backend\": \"agy\",\n  \"thread\": \"t\",\n  \"native_session_id\": \"stub-id\",\n  \"exit_code\": 0,\n  \"signal\": null,\n  \"timed_out\": false,\n  \"cancelled_by_wrapper\": false,\n  \"answer_parsed\": false,\n  \"answer\": null,\n  \"resume_failure_count\": 1,\n  \"auto_unconfirmed\": false,\n  \"turn_count\": 2,\n  \"pins_injected\": 0,\n  \"compaction_detected\": null,\n  \"stdout_tail\": \"{\\\"conversation_id\\\":\\\"stub-id\\\",\\\"response\\\":null,\\\"session_id\\\":\\\"stub-id\\\",\\\"result\\\":null,\\\"sessionId\\\":\\\"stub-id\\\",\\\"finalText\\\":null}\\n\"\n}\n",
+        "err": "\"agy\" resume produced no parseable answer (child exit 0) — see stdout_tail above\n"
+      }
+    },
+    {
+      "args": [
+        "agy",
+        "t",
+        "resume",
+        "p"
+      ],
+      "sessions": {
+        "t": {
+          "backend": "agy"
+        }
+      },
+      "expected": {
+        "code": 1,
+        "out": "",
+        "err": "cli-relay error: no confirmed session for thread \"t\" — run fresh first; refusing to guess\n"
+      }
+    },
+    {
+      "args": [
+        "agy",
+        "t",
+        "fresh",
+        "p"
+      ],
+      "sessions": {
+        "t": {
+          "backend": "agy",
+          "confirmed": true,
+          "native_session_id": "stub-id",
+          "status": "running",
+          "turn_count": 1,
+          "run_started_iso": "2099-01-01T00:00:00.000Z"
+        }
+      },
+      "expected": {
+        "code": 1,
+        "out": "",
+        "err": "cli-relay error: thread \"t\" has a run already in flight (started 2099-01-01T00:00:00.000Z) — refusing a concurrent turn on the same native session\n"
+      }
+    },
+    {
+      "args": [
+        "agy",
+        "t",
+        "resume",
+        "p"
+      ],
+      "sessions": {
+        "t": {
+          "backend": "agy",
+          "confirmed": true,
+          "native_session_id": "stub-id",
+          "status": "ready",
+          "turn_count": 1,
+          "binding": {
+            "cwd": "/"
+          }
+        }
+      },
+      "expected": {
+        "code": 1,
+        "out": "",
+        "err": "cli-relay error: thread \"t\" was created in a different directory than this invocation (mismatch: cwd) — refusing to resume a session across a context it wasn't bound to; run fresh in this directory to rebind the thread, or re-run from the original directory to resume it\n"
+      }
+    },
+    {
+      "args": [
+        "list"
+      ],
+      "sessions": {
+        "z": {
+          "backend": "codex"
+        },
+        "a": {
+          "backend": "agy",
+          "confirmed": true,
+          "native_session_id": "stub-id",
+          "status": "ready",
+          "turn_count": 1
+        }
+      },
+      "expected": {
+        "code": 0,
+        "out": "thread  backend  confirmed  native_session_id  status  turns  created_iso  last_run_iso  last_exit_code  resume_fails  compacted  pins\n------  -------  ---------  -----------------  ------  -----  -----------  ------------  --------------  ------------  ---------  ----\na       agy      yes        stub-id            ready   1      -            never         -               0             -          0   \nz       codex    no         -                  -       -      -            never         -               0             -          0   \n",
+        "err": ""
+      }
+    },
+    {
+      "args": [
+        "--print-command",
+        "agy",
+        "t",
+        "fresh",
+        "p"
+      ],
+      "sessions": {},
+      "expected": {
+        "code": 0,
+        "out": "[\"agy\",\"--dangerously-skip-permissions\",\"--print-timeout\",\"10m\",\"--model\",\"gemini-3.8-flash-medium\",\"--add-dir\",\"<CWD>\",\"--output-format\",\"json\",\"-p\",\"p\"]\n",
+        "err": ""
+      }
+    }
+  ]
+}

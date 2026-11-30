@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { harness, ok, until } from './fixtures/interop-harness.mjs';
 const h = harness('steps');
 const call = (flags=[], env={}) => h.run([...flags,'agy','t','fresh','p'],env);
@@ -46,5 +48,14 @@ try {
     assert.match(result.err,/STEP record fail session changed/);
     const preview=ok(h.run(['--steps','--dry-run','agy','preview','fresh','p']));
     assert.equal(preview.err,success.split('\n').slice(0,3).join('\n')+'\n');
+  });
+  await h.test('usage errors, empty answers and throwing argv each end their started step',()=>{
+    const usage=ok(h.run(['--steps']),2);assert.match(usage.err,/STEP dispatch start\nSTEP dispatch fail USAGE/);
+    h.seed({});h.executable('agy',`console.log('{"conversation_id":"id","response":null}');`);
+    const empty=ok(call(['--steps']),3);assert.match(empty.err,/STEP backend start\nSTEP backend fail exit 1\nSTEP record done/);
+    const dir=join(h.state,'adapters');mkdirSync(dir);
+    writeFileSync(join(dir,'throwing.mjs'),`export default {name:'throwing',env:[],fresh:()=>{throw new Error('bad argv')},parse:()=>({})}`);
+    const broken=ok(h.run(['--steps','throwing','broken','fresh','p']),1);
+    assert.match(broken.err,/STEP backend start\nSTEP backend fail exit 1/);
   });
 } finally { h.finish(); }

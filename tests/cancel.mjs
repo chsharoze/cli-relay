@@ -7,9 +7,7 @@ const h = harness('cancel');
 let running, orphan;
 const listing = () => JSON.parse(ok(h.run(['list','--json'])).out).threads;
 try {
-  // Sandbox hosts may prohibit ps. Stub only process inspection; signals target
-  // the real throwaway processes and process groups created by this test.
-  h.executable('ps', `const args=process.argv.slice(2); if(args[1]==='command=') console.log('node ${h.route}'); else console.log(new Date().toString().replace(/ GMT.*/,''));`);
+  // Process inspection is deliberately unstubbed; only backends are fake.
   h.config({ SPAWN_TIMEOUT_MS:10000, SPAWN_KILL_GRACE_MS:50 });
   h.executable('agy', `require('node:fs').writeFileSync(require('node:path').join(process.env.HOME,'backend-pid'),String(process.pid)); setInterval(()=>{},1000);`);
   await h.test('live run PIDs, read-time liveness and wrapper cancellation', async () => {
@@ -43,8 +41,8 @@ try {
   });
   await h.test('PID reuse guard refuses unrelated wrapper and stale backend; force is explicit', async () => {
     orphan = spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{detached:true,stdio:'ignore'});
-    h.executable('ps', `console.log(process.argv[3]==='command=' ? 'unrelated process' : 'Mon Jan 1 00:00:00 1990');`);
-    const run = {pid:orphan.pid,wrapper_pid:orphan.pid,started_iso:'2000-01-01T00:00:00Z'};
+
+    const run = {pid:orphan.pid,wrapper_pid:process.pid,started_iso:'2000-01-01T00:00:00Z'};
     h.seed({unsafe:{status:'running',run}});
     assert.match(ok(h.run(['cancel','unsafe']),1).err,/cannot verify pid/);
     process.kill(orphan.pid,0);

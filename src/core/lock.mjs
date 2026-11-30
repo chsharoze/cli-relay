@@ -77,8 +77,8 @@ function reclaim(expectedHolderRaw, lockPath) {
 // Resource-specific callers can opt out of reclaiming a live process by age.
 // The session-map defaults are unchanged. In particular, a suspended ledger writer
 // must keep ownership until it resumes or dies, even after the usual stale window.
-export async function withLock(fn, { lockPath = LOCK_PATH, reclaimLive = true } = {}) {
-  const deadline = Date.now() + LOCK_TIMEOUT_MS;
+export async function withLock(fn, { lockPath = LOCK_PATH, reclaimLive = true, timeoutMs = LOCK_TIMEOUT_MS } = {}) {
+  const deadline = Date.now() + timeoutMs;
   let myHolderRaw = null;
   for (;;) {
     try {

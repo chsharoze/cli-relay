@@ -68,7 +68,8 @@ import { RelayError } from './src/core/errors.mjs';
 import { withLock } from './src/core/lock.mjs';
 import { loadMap, resumeBindingMismatch, saveMap } from './src/core/map-store.mjs';
 import { buildPinnedBlock } from './src/core/pins.mjs';
-import { isProcessGroupAlive, killProcessTree } from './src/core/process-tree.mjs';
+import { isProcessTreeAlive, killProcessTree } from './src/core/process-tree.mjs';
+import { processStartedIso } from './src/core/run-state.mjs';
 import { withThreadSuggestions } from './src/core/thread-lookup.mjs';
 import { createSteps } from './src/core/steps.mjs';
 import { recordUsage } from './src/core/usage.mjs';
@@ -76,12 +77,14 @@ import { loadArchive } from './src/core/archive-store.mjs';
 import { appendLedgerEntry } from './src/governance/ledger.mjs';
 
 let activeChildPgid = null;
+let activeChildGroups = null;
 let terminateActiveChild = null;
 let childHasFinished = false;
 let userInterrupted = false;
 let interruptSignal = null;
 let activeRun = null;
 let steps = null;
+let forceExiting = false;
 
 function interruptExitCode() {
   return 128 + (interruptSignal === 'SIGTERM' ? 15 : 2);
@@ -96,6 +99,8 @@ function runChild(argv, env, maxStdoutBytes, onSpawn) {
     });
     const pgid = child.pid;
     activeChildPgid = pgid;
+    const groups = new Set();
+    activeChildGroups = groups;
     // Keep complete stdout only while it is safe to parse. After the limit, drain
     // both streams but retain diagnostic tails and reject the truncated response.
     const out = collectOutput(maxStdoutBytes, 4000);
@@ -107,7 +112,7 @@ function runChild(argv, env, maxStdoutBytes, onSpawn) {
     child.stdout.on('end', () => out.end());
     child.stderr.on('end', () => err.end());
 
-    const killGroup = (signal) => killProcessTree(pgid, signal);
+    const killGroup = (signal) => killProcessTree(pgid, signal, groups);
     let killTimer = null;
     let windowsKillPromise = null;
     let windowsKillPending = false;
@@ -115,10 +120,8 @@ function runChild(argv, env, maxStdoutBytes, onSpawn) {
     let finished = false;
     let registration = Promise.resolve();
     if (onSpawn) child.once('spawn', () => {
-      registration = Promise.resolve().then(() => onSpawn(child.pid)).catch((error) => {
-        if (terminateActiveChild) terminateActiveChild();
-        return error;
-      });
+      // Optional liveness metadata must never kill or fail a healthy backend.
+      registration = Promise.resolve().then(() => onSpawn(child.pid)).catch(() => {});
     });
     const finish = () => {
       if (!completion || finished) return;
@@ -126,24 +129,24 @@ function runChild(argv, env, maxStdoutBytes, onSpawn) {
       // observable before recording the outcome or servicing a forced exit.
       if (windowsKillPending) return;
       // The leader may close its pipes and exit on SIGTERM while a descendant
-      // remains in its process group. Keep that group tracked until escalation.
+      // remains in any captured group. Keep all of them tracked until escalation.
       if (killTimer && pgid) {
-        if (isProcessGroupAlive(pgid)) return;
+        if (isProcessTreeAlive(pgid, groups)) return;
       }
       finished = true;
       clearTimeout(timer);
       if (killTimer) clearTimeout(killTimer);
       activeChildPgid = null;
+      activeChildGroups = null;
       terminateActiveChild = null;
       childHasFinished = true;
-      registration.then((recordError) => resolve({
+      registration.then(() => resolve({
         ...completion,
         out: out.text(),
         err: completion.error ? `${err.text()}\nspawn error: ${completion.error.message}` : err.text(),
         outputOverflow: out.overflowed(),
         timedOut,
         cancelled: cancelled || userInterrupted,
-        recordError,
       }));
     };
     terminateActiveChild = () => {
@@ -559,6 +562,7 @@ async function main() {
   const prompt = rest.join(' ');
 
   if (!backend || !thread || !mode || !prompt) {
+    steps.fail({ code: 'USAGE' });
     printUsage(adapters);
     process.exitCode = 2;
     return;
@@ -663,8 +667,11 @@ async function main() {
   const recordedEffort = effortUsed ?? null;
   ledgerEntry.model = recordedModel;
   ledgerEntry.effort = recordedEffort;
+  const wrapperStartedIso = processStartedIso(process.pid);
 
   // Critical section 1: validate and mark running before spawn.
+  // All map-lock callbacks in this wrapper are synchronous. Never await inside
+  // one: same-pid recovery in withLock assumes no live callback can overlap it.
   const record = await withLock(() => {
     const map = loadMap();
     const session = sessionForInvocation(map, backend, thread, mode, adapter);
@@ -697,6 +704,7 @@ async function main() {
     }
 
     session.status = 'running';
+    delete session.run;
     session.run_started_iso = new Date().toISOString();
     recordDriver(session, mode, driver, process.cwd(), session.run_started_iso);
     session.last_model = recordedModel;
@@ -707,30 +715,31 @@ async function main() {
     return { ...session };
   });
 
-  if (userInterrupted) throw new RelayError('INTERRUPTED', 'dispatch interrupted');
+  if (userInterrupted) throw new RelayError('INTERRUPTED', 'dispatch interrupted', { exitCode: interruptExitCode() });
   steps.dispatched(recordedModel, recordedEffort);
 
   const augmentedPrompt = buildPinnedBlock(record.pinned_facts) + prompt;
+  steps.backendStart();
   const argv = mode === 'resume'
     ? adapter.resume(record.native_session_id, augmentedPrompt, model, modeValue, effort)
     : adapter.fresh(augmentedPrompt, model, modeValue, effort);
   const env = scrubEnv(adapter.env);
-  steps.backendStart();
-  const { code, signal, out, err, timedOut, cancelled, outputOverflow, recordError } = await runChild(argv, env, stdoutLimit.bytes,
+  const { code, signal, out, err, timedOut, cancelled, outputOverflow } = await runChild(argv, env, stdoutLimit.bytes,
     (pid) => {
       const started_iso = new Date().toISOString();
+      // Synchronous callback, serialized after CS1 and before outcome recording.
       return withLock(() => {
         const map = loadMap();
         const session = map.sessions[thread];
         if (session && isSameSessionInstance(session, record)) {
-          session.run = { pid, wrapper_pid: process.pid, started_iso };
+          session.run = { pid, wrapper_pid: process.pid, started_iso, wrapper_started_iso: wrapperStartedIso };
           saveMap(map);
         }
       });
     });
+  if (forceExiting) return;
   activeRun.facts = { last_exit_code: code, last_signal: signal, last_timed_out: timedOut,
     last_cancelled_by_wrapper: cancelled };
-  if (recordError) throw recordError;
   if (outputOverflow) {
     console.error(
       `"${backend}" stdout exceeded the ${stdoutLimit.mb} MiB limit (${stdoutLimit.bytes} bytes); ` +
@@ -805,7 +814,7 @@ async function main() {
       session.last_signal = signal;
       session.last_timed_out = timedOut;
       session.last_cancelled_by_wrapper = cancelled;
-      recordUsage(session, parsed.usage);
+      recordUsage(session, parsed.usage, { cumulative: adapter.usageCumulative === true });
       if (compactionDetected === true) session.compaction_detected = true;
       map.sessions[thread] = session;
       saveMap(map);
@@ -891,7 +900,7 @@ async function main() {
     session.last_signal = signal;
     session.last_timed_out = timedOut;
     session.last_cancelled_by_wrapper = cancelled;
-    recordUsage(session, parsed.usage);
+    recordUsage(session, parsed.usage, { cumulative: adapter.usageCumulative === true });
     if (compactionDetected === true) session.compaction_detected = true;
     map.sessions[thread] = session;
     saveMap(map);
@@ -935,7 +944,7 @@ async function main() {
     compaction_detected: compactionDetected,
     stdout_tail: out.slice(-4000),
   };
-  console.log(JSON.stringify(payload, null, 2));
+  if (!forceExiting) console.log(JSON.stringify(payload, null, 2));
 
   if (mode === 'resume' && !parsed.answer) {
     console.error(
@@ -958,16 +967,20 @@ async function main() {
     }
     throw error;
   } finally {
-    await cleanupActiveRun();
-    // withLock is deliberately not nested: both map critical sections are over
-    // before the ledger takes the same hardened process lock.
-    await appendLedgerEntry(ledgerEntry);
+    if (!forceExiting) {
+      // Best-effort cleanup must not mask the original error or skip its audit.
+      try { await cleanupActiveRun(); } catch {}
+      // withLock is deliberately not nested: both map critical sections are over
+      // before the ledger takes the same hardened process lock.
+      await appendLedgerEntry(ledgerEntry);
+    }
   }
 }
 
-async function cleanupActiveRun() {
+async function cleanupActiveRun({ timeoutMs } = {}) {
   if (!activeRun) return;
   const { thread, record, facts } = activeRun;
+  // Keep this callback synchronous, including forced-exit cleanup.
   await withLock(() => {
     const map = loadMap();
     const session = map.sessions[thread];
@@ -980,27 +993,29 @@ async function cleanupActiveRun() {
       delete session.run;
       saveMap(map);
     }
-  });
+  }, { timeoutMs });
   activeRun = null;
 }
 
 function onSignal(signal) {
   if (userInterrupted) {
+    forceExiting = true;
+    steps?.fail({ code: 'INTERRUPTED' });
+    const finishForced = () => {
+      if (activeRun) {
+        cleanupActiveRun({ timeoutMs: 250 }).catch(() => {}).then(exitAfterDiscoveryCleanup);
+      } else exitAfterDiscoveryCleanup();
+    };
     if (activeChildPgid) {
       if (process.platform === 'win32') {
         // Reuse the already-started forceful tree kill; exiting immediately here
         // could discard its failure warning before the callback runs.
-        terminateActiveChild().then(async () => {
-          if (activeRun) await cleanupActiveRun();
-          process.exit(interruptExitCode());
-        });
+        terminateActiveChild().then(finishForced);
         return;
       }
-      killProcessTree(activeChildPgid, 'SIGKILL');
+      killProcessTree(activeChildPgid, 'SIGKILL', activeChildGroups);
     }
-    if (activeRun) {
-      cleanupActiveRun().then(() => exitAfterDiscoveryCleanup());
-    } else exitAfterDiscoveryCleanup();
+    finishForced();
     return;
   }
   userInterrupted = true;

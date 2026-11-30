@@ -12,14 +12,14 @@ export function createSteps(enabled) {
     backendStart() { line('STEP backend start'); },
     backendDone({ code, timedOut, cancelled, success }) {
       line(timedOut ? 'STEP backend fail timeout' : cancelled ? 'STEP backend fail cancelled' :
-        success ? 'STEP backend done' : `STEP backend fail exit ${code ?? 1}`);
+        success ? 'STEP backend done' : `STEP backend fail exit ${code === 0 || code == null ? 1 : code}`);
       stage = 'record';
     },
     recorded(ok) { line(ok ? 'STEP record done' : 'STEP record fail session changed'); ended = true; },
     fail(error) {
       if (ended) return;
       const reason = String(error.code ?? error.message ?? 'error').replace(/[\s\x00-\x1f\x7f-\x9f]+/g, ' ').slice(0, 120);
-      line(stage === 'backend' ? 'STEP backend fail exit 1' : `STEP ${stage} fail ${reason}`);
+      line(stage === 'backend' ? (error.code === 'INTERRUPTED' ? 'STEP backend fail cancelled' : 'STEP backend fail exit 1') : `STEP ${stage} fail ${reason}`);
       ended = true;
     },
   };

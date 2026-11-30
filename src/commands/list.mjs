@@ -12,17 +12,20 @@ export const THREAD_KEYS = Object.freeze(('thread backend status confirmed nativ
 
 function listOptions(args) {
   const options = {};
+  const strict = args.some((arg) => ['--json', '--archived', '--owner', '--status'].includes(arg.split('=')[0]));
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '--json' || arg === '--archived') options[arg.slice(2)] = true;
-    else if (arg === '--owner' || arg === '--status') {
-      const value = args[++i];
+    else if (['--owner', '--status'].includes(arg.split('=')[0])) {
+      const name = arg.split('=')[0];
+      const value = arg.includes('=') ? arg.slice(name.length + 1) : args[++i];
       if (value === undefined || value === '' || value.startsWith('--') ||
-          (arg === '--owner' && !validOwner(value))) {
-        throw new RelayError('INVALID_LIST_FILTER', `${arg} requires a valid value`, { exitCode: 2 });
+          (name === '--owner' && !validOwner(value))) {
+        throw new RelayError('INVALID_LIST_FILTER', `${name} requires a valid value`, { exitCode: 2 });
       }
-      options[arg.slice(2)] = value;
+      options[name.slice(2)] = value;
     }
+    else if (strict && arg.startsWith('--')) throw new RelayError('INVALID_LIST_FLAG', `unknown list flag: ${arg}`, { exitCode: 2 });
     // Historically list ignored extra arguments. Preserve that for unrelated tokens.
   }
   if (options.owner === 'me') options.owner = resolveDriver(undefined)?.id ?? null;

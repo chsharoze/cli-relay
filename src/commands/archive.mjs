@@ -13,8 +13,8 @@ function archiveOptions(args) {
       const value = args[++i];
       days = Number(value);
       seenDays = true;
-      if (!value || !Number.isFinite(days) || days < 0) {
-        throw new RelayError('ARCHIVE_USAGE', '--older-than requires non-negative days', { exitCode: 2 });
+      if (!value || !/^\d+$/.test(value) || !Number.isFinite(days)) {
+        throw new RelayError('ARCHIVE_USAGE', '--older-than requires non-negative whole days (digits only)', { exitCode: 2 });
       }
     } else throw new RelayError('ARCHIVE_USAGE', 'usage: cli-relay archive [--older-than <days>] [--apply]', { exitCode: 2 });
   }
