@@ -338,6 +338,21 @@ dispatch — and still writes no state. It enforces the same refusals a real run
 preview a `resume` on an unconfirmed thread, won't preview against a thread with a run
 already in flight), so what it shows is genuinely what would happen, not a best-effort guess.
 
+### Default model check
+
+Doctor checks models set in `config.json` for available backends with a model catalog.
+The Codex catalog comes from the CLI's local model cache and is as fresh as the last time
+the Codex CLI refreshed it. Doctor skips aliases and prints at most one line per backend.
+
+```text
+default: <backend> <model> is not in the backend's catalog (cli-relay models <backend>)
+default: <backend> <model> has a newer sibling <newer-id>
+```
+
+Sibling IDs differ only in their version. Hyphenated versions such as `5-5` are skipped.
+Run `cli-relay doctor --no-default-check` to skip the check. Doctor's exit code still
+depends on backend availability.
+
 `cli-relay pick '<task description>'` is an **advisory** model recommendation. It builds
 candidates from the same live listings `cli-relay models` uses (agy and command-code; a
 backend with no listing command is skipped), caps the total at 12, then asks the Jev model

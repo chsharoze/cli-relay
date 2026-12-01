@@ -78,10 +78,9 @@ export function runListing(binary, args, { timeoutMs } = {}) {
 }
 
 // One bounded discovery read. Resolves to `{ text }` with the command's stdout (plus stderr
-// when asked, for help text some CLIs print there), or to `{ text: null, reason }` after
-// printing exactly one `warning:` line when it fails to spawn, times out, or exits
-// non-zero. Never throws.
-export async function discover(binary, args, { includeStderr = false } = {}) {
+// when asked, for help text some CLIs print there), or to `{ text: null, reason }` when
+// it fails to spawn, times out, or exits non-zero. Warns on failure by default.
+export async function discover(binary, args, { includeStderr = false, warn = true } = {}) {
   const label = [binary, ...args].join(' ');
   let result;
   try {
@@ -93,7 +92,7 @@ export async function discover(binary, args, { includeStderr = false } = {}) {
   if (result.error) reason = result.error.message;
   else if (result.code !== 0) reason = `exited ${result.code}`;
   if (reason) {
-    console.error(`warning: discovery "${label}" failed (${reason}); continuing without it`);
+    if (warn) console.error(`warning: discovery "${label}" failed (${reason}); continuing without it`);
     return { text: null, reason };
   }
   return { text: includeStderr && result.err ? `${result.out}\n${result.err}` : result.out };

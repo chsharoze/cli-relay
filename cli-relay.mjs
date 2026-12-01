@@ -533,7 +533,9 @@ async function main() {
   const { loadAdapters } = await import('./src/adapter-loader.mjs');
   const adapters = await loadAdapters();
   if (cliArgs[0] === 'doctor') {
-    const anyBackendUsable = await cmdDoctor(adapters);
+    const anyBackendUsable = await cmdDoctor(adapters, undefined, {
+      checkDefaults: !cliArgs.slice(1).includes('--no-default-check'),
+    });
     process.exitCode = anyBackendUsable ? 0 : 1;
     return;
   }
@@ -1035,7 +1037,10 @@ function onSignal(signal) {
   } else if (activeRun) {
     process.exitCode = interruptExitCode();
   } else if (activeDiscoveryCount() > 0) {
-    console.error(`\ncli-relay: ${signal} received — terminating backend discovery and exiting.`);
+    const message = process.argv[2] === 'doctor'
+      ? 'received, nothing spawned yet — exiting.'
+      : 'received — terminating backend discovery and exiting.';
+    console.error(`\ncli-relay: ${signal} ${message}`);
     exitAfterDiscoveryCleanup();
   } else {
     console.error(`\ncli-relay: ${signal} received, nothing spawned yet — exiting.`);

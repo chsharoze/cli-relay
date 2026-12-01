@@ -1,13 +1,11 @@
 import { EXPECTED_BACKENDS } from '../adapter-loader.mjs';
-import { discover, discoverText, runListing } from '../core/discovery.mjs';
+import { runListing } from '../core/discovery.mjs';
 import { RelayError } from '../core/errors.mjs';
-import { parseModelListing } from '../core/model-listing.mjs';
+import { discoverModelCatalog, parseModelListing } from '../core/model-listing.mjs';
 import { realWhichCheck, resolveBinaryName } from './doctor.mjs';
 
-// Each adapter either exposes a native listing command (agy: `models`, command-code:
-// `--list-models`) or accepts any model name with no way to enumerate them (codex,
-// claude-code). The spawn and the listing parser live in core/ so adapters can use them;
-// both are re-exported here because existing callers import them from this module.
+// The spawn and the listing parser live in core/ so adapters can use them.
+// Both are re-exported here because existing callers import them from this module.
 export { parseModelListing, runListing };
 
 // Runs a backend's own listing command. Returns a discriminated result so callers can
@@ -33,62 +31,21 @@ function unknownBackend(name, adapters) {
   );
 }
 
-// Builds one backend's menu entry from live discovery: its model listing (when it has a
-// listing command) and its optional efforts() hook. Every spawn here is bounded and only
-// reads listings or help text. Shape: { status, reason, source, efforts, models }.
+// Builds one backend's menu entry from its catalog and effort metadata.
 export async function describeBackend(name, adapter, isAvailable = realWhichCheck) {
   let binaryPromise = null;
   const binary = () => {
     binaryPromise ??= resolveBinaryName(adapter.binaryCandidates ?? [name], isAvailable);
     return binaryPromise;
   };
-  const help = async () => {
-    const resolved = await binary();
-    return resolved ? discoverText(resolved, ['--help'], { includeStderr: true }) : null;
-  };
-  const listing = async () => {
-    if (!adapter.listModels) return null;
-    const resolved = await binary();
-    if (!resolved) return { reason: 'binary not found' };
-    const result = await discover(resolved, adapter.listModels());
-    if (result.text == null) return { reason: result.reason };
-    return { ids: (adapter.parseModels ?? parseModelListing)(result.text) };
-  };
-  const efforts = async () => {
-    if (typeof adapter.efforts !== 'function') return null;
-    try {
-      return await adapter.efforts({ help });
-    } catch (error) {
-      console.error(`warning: ${name} effort discovery failed (${error.message})`);
-      return null;
-    }
-  };
-  const [listed, effortInfo] = await Promise.all([listing(), efforts()]);
-  const perModel = effortInfo?.perModel ?? null;
+  const { ids, status, reason, source, efforts, perModel } =
+    await discoverModelCatalog(name, adapter, binary);
   const modelEntry = (id) => ({
     id,
     efforts: perModel?.[id]?.levels ?? null,
     defaultEffort: perModel?.[id]?.defaultEffort ?? null,
   });
-  const entry = {
-    status: 'pass-through',
-    reason: null,
-    source: effortInfo?.source ?? null,
-    efforts: effortInfo?.levels ?? null,
-    models: null,
-  };
-  if (listed?.ids) {
-    entry.status = 'listing';
-    entry.models = listed.ids.map(modelEntry);
-  } else if (listed) {
-    entry.status = 'unavailable';
-    entry.reason = listed.reason;
-  } else if (perModel) {
-    // No listing command, but the effort source names the models (codex's cache).
-    entry.status = 'listing';
-    entry.models = Object.keys(perModel).map(modelEntry);
-  }
-  return entry;
+  return { status, reason, source, efforts, models: ids ? ids.map(modelEntry) : null };
 }
 
 function formatEfforts(entry) {
