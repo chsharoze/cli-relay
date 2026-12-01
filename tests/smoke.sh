@@ -1579,6 +1579,10 @@ echo "== archive and restore (hermetic) =="
 node "$(dirname "$ROUTE")/tests/archive.mjs"
 check "archive eligibility, collisions, restore and destination-first failure safety" 0 "$?"
 
+echo "== default model check (hermetic) =="
+node "$(dirname "$ROUTE")/tests/default-check.mjs"
+check "default model catalog, family matching and doctor notices" 0 "$?"
+
 echo "== review regressions: real ps, cross-group trees, cleanup and compatibility =="
 node "$(dirname "$ROUTE")/tests/cancel-regressions.mjs"
 check "real wrapper guard, cancel timeout/races, zombie/ESRCH recovery and unlocked grace" 0 "$?"

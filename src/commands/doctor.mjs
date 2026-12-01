@@ -52,7 +52,8 @@ async function defaultModelNotice(adapter, binary, isAvailable) {
   const resolved = name === 'agy' && effort !== undefined
     ? agyEffortModel(model, effort, ids, 'config').model
     : model;
-  if (!ids.includes(resolved)) {
+  const resolvedId = resolved.toLowerCase();
+  if (!ids.some((id) => id.toLowerCase() === resolvedId)) {
     return `default: ${name} ${model} is not in the backend's catalog (cli-relay models ${name})`;
   }
   const newer = newestSibling(resolved, ids);

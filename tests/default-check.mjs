@@ -8,6 +8,10 @@ const h = harness('default-check');
 const agy = 'gemini-4-neon-low';
 const codex = 'gpt-6.1-sol';
 const commandCode = 'z-ai/glm-5.3';
+const sizeVariants = [
+  ['agy', 'gpt-oss-20b-medium', 'gpt-oss-120b-medium'],
+  ['command-code', 'nvidia/nemotron-70b', 'nvidia/nemotron-340b'],
+];
 const callsPath = join(h.bin, 'calls.log');
 const cacheDir = join(h.home, '.codex');
 const cachePath = join(cacheDir, 'models_cache.json');
@@ -82,6 +86,32 @@ catch { process.exitCode = 1; }
       'model-6.9007199254740993');
   });
 
+  await h.test('size-style tokens have no version and leave other version tokens intact', () => {
+    for (const [, id, larger] of sizeVariants) {
+      assert.equal(modelFamily(id), null, id);
+      assert.equal(modelFamily(larger), null, larger);
+      assert.equal(newestSibling(id, [id, larger]), null, id);
+    }
+    for (const id of ['4o', 'gpt-4o', 'provider/4o', 'model-4.1b']) {
+      assert.equal(modelFamily(id), null, id);
+    }
+    for (const [id, family, version] of [
+      ['llama-3.1-8b', 'llama-{version}-8b', [3n, 1n]],
+      ['qwen3.8-27b', 'qwen{version}-27b', [3n, 8n]],
+      ['llama-4-scout-17b', 'llama-{version}-scout-17b', [4n]],
+      ['llama-4-17b', 'llama-{version}-17b', [4n]],
+      ['model-20B-v2', 'model-20B-v{version}', [2n]],
+      ['provider/27b-model-4', 'provider/27b-model-{version}', [4n]],
+      ['kimi-k3', 'kimi-k{version}', [3n]],
+      ['minimax-m3', 'minimax-m{version}', [3n]],
+      ['glm-5.3', 'glm-{version}', [5n, 3n]],
+      ['deepseek-v4.1-flash', 'deepseek-v{version}-flash', [4n, 1n]],
+      ['o4-mini', 'o{version}-mini', [4n]],
+      ['gpt-6.2-sol', 'gpt-{version}-sol', [6n, 2n]],
+      ['gemini-4-neon-low', 'gemini-{version}-neon-low', [4n]],
+    ]) assert.deepEqual(modelFamily(id), { family, version }, id);
+  });
+
   await h.test('aliases, date-only IDs, build-only IDs and hyphenated versions have no family', () => {
     assert.deepEqual(modelFamily('deepseek/deepseek-v4.1-flash-1017'), {
       family: 'deepseek/deepseek-v{version}-flash-1017', version: [4n, 1n],
@@ -116,6 +146,28 @@ catch { process.exitCode = 1; }
     assert.deepEqual(doctor(golden, { args: ['--no-default-check'] }), []);
   });
 
+  await h.test('doctor compares full model IDs without regard to case and prints the sibling as listed', () => {
+    const newer = 'Z-AI/GLM-5.4';
+    stubCatalog('command-code', 'Z-AI/GLM-5.3\n' + newer + '\n');
+    config({ 'command-code': { model: commandCode } });
+    assert.deepEqual(doctor(golden + `default: command-code ${commandCode} has a newer sibling ${newer}\n`),
+      ['command-code --list-models']);
+
+    config({ 'command-code': { model: 'GLM-5.3' } });
+    const missing = "default: command-code GLM-5.3 is not in the backend's catalog (cli-relay models command-code)\n";
+    assert.deepEqual(doctor(golden + missing), ['command-code --list-models']);
+  });
+
+  await h.test('a catalog with a larger size variant produces no default notice', () => {
+    config(Object.fromEntries(sizeVariants.map(([backend, model]) => [backend, { model }])));
+    for (const [backend, model, larger] of sizeVariants) {
+      stubCatalog(backend, `${model}\n${larger}\n`);
+      const menu = JSON.parse(ok(h.run(['models', backend, '--json'])).out);
+      assert.deepEqual(menu[backend].models.map(({ id }) => id), [model, larger]);
+    }
+    assert.deepEqual(doctor(), []);
+  });
+
   await h.test('doctor reports one newer sibling and compares agy effort variants as dispatch does', () => {
     config({ agy: { model: agy, effort: 'high' } });
     stubCatalog('agy', 'gemini-4-neon-high\ngemini-7-neon-low\n');
@@ -126,6 +178,9 @@ catch { process.exitCode = 1; }
     stubCatalog('agy', agy + '\ngemini-5-neon-low\n');
     assert.deepEqual(doctor(golden + `default: agy ${agy} has a newer sibling gemini-5-neon-low\n`),
       ['agy models']);
+    config({ agy: { model: 'Gemini-4-Neon-Low', effort: 'high' } });
+    stubCatalog('agy', 'gemini-4-neon-LOW\n');
+    assert.deepEqual(doctor(), ['agy models']);
   });
 
   await h.test('listings run once each and concurrently, with notices ordered after archive', () => {

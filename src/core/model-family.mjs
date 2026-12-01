@@ -1,11 +1,17 @@
 const BUILD_SUFFIX = /(?<=[/-])\d{4,}$/;
 const DATE_TOKEN = /(?<=[a-z/-])(?:\d{4}([.-])\d{1,2}\1\d{1,2}|20\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))(?![\d.])/gi;
+const SIZE_TOKEN = /(?<=[/-])\d+(?:\.\d+)*(?=[a-z])/gi;
 const VERSION_TOKEN = /(?<=[a-z/-])\d+(?:\.\d+)*/i;
 
+const maskToken = (token) => '_'.repeat(token.length);
+
 export function modelFamily(id) {
-  // Exclude dates and build tags while finding the version. Their original text
-  // still belongs to the family, as does any other suffix on the id.
-  const searchable = id.replace(BUILD_SUFFIX, '').replace(DATE_TOKEN, (date) => '_'.repeat(date.length));
+  // Keep dates, build tags and size tokens in the family while excluding them
+  // from the version search.
+  const searchable = id
+    .replace(BUILD_SUFFIX, '')
+    .replace(DATE_TOKEN, maskToken)
+    .replace(SIZE_TOKEN, maskToken);
   const match = VERSION_TOKEN.exec(searchable);
   if (!match) return null;
   const end = match.index + match[0].length;
@@ -31,11 +37,12 @@ function compareVersions(left, right) {
 export function newestSibling(id, catalog) {
   const current = modelFamily(id);
   if (!current) return null;
+  const family = current.family.toLowerCase();
   let newest = null;
   let version = current.version;
   for (const candidate of catalog) {
     const parsed = modelFamily(candidate);
-    if (parsed?.family === current.family && compareVersions(parsed.version, version) > 0) {
+    if (parsed?.family.toLowerCase() === family && compareVersions(parsed.version, version) > 0) {
       newest = candidate;
       version = parsed.version;
     }

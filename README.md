@@ -349,7 +349,10 @@ default: <backend> <model> is not in the backend's catalog (cli-relay models <ba
 default: <backend> <model> has a newer sibling <newer-id>
 ```
 
-Sibling IDs differ only in their version. Hyphenated versions such as `5-5` are skipped.
+The configured default must match the ID printed by `cli-relay models`, including any
+provider prefix, with capitalization ignored.
+Sibling IDs differ only in their version, and the check skips size-style tokens such as
+`20b` when identifying that version. Hyphenated versions such as `5-5` are skipped.
 Run `cli-relay doctor --no-default-check` to skip the check. Doctor's exit code still
 depends on backend availability.
 
@@ -1016,3 +1019,5 @@ repo-mutation, wrong-path, and non-APPROVED-verdict rejection).
 - `doctor`'s `which`/`where` child processes aren't tracked by the SIGINT handler — a Ctrl-C
   during `doctor` reports "nothing spawned yet" even though those children are briefly alive.
   Low severity (`which` exits in milliseconds).
+- A signal during the default model check prints the 1.3.0 message, "nothing spawned yet",
+  while a short-lived catalog listing process may be running.
